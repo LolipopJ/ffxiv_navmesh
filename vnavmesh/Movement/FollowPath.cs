@@ -37,6 +37,10 @@ public class FollowPath : IDisposable
 	private Vector3? _cornerCutWaypointPos;
 	private float _cornerCutRadius;
 	private Vector3? _cornerCutLastLosCheckPos;
+	private Vector3? _lookaheadWaypointPos;
+	private Vector3? _lookaheadLastPos;
+	private Vector3? _lookaheadCachedTarget;
+	private Vector3? _lookaheadPopLastLosPos;
 
 	private double _millisecondsWithNoSignificantMovement = 0;
 
@@ -109,7 +113,7 @@ public class FollowPath : IDisposable
 			var distToSeg = DistanceToLineSegment(a, b, c);
 			if (distToSeg > Tolerance)
 			{
-				if (!ShouldEarlyPopIntermediateWaypoint(player.Position, distToSeg))
+				if (!ShouldEarlyPopIntermediateWaypoint(player.Position, distToSeg) && !ShouldPopForLookahead(player.Position, distToSeg))
 					break;
 			}
 
@@ -165,9 +169,11 @@ public class FollowPath : IDisposable
 
 			OverrideAFK.ResetTimers();
 			_movement.Enabled = MovementAllowed;
-			_movement.DesiredPosition = Waypoints[0].Position;
+			var nextWaypointPos = Waypoints[0].Position;
+			var steerTarget = ComputeLookaheadTarget(player.Position);
+			_movement.DesiredPosition = steerTarget;
 			_movement.IsFinalWaypoint = Waypoints.Count == 1;
-			if (_movement.DesiredPosition.Y > player.Position.Y && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving] && !IgnoreDeltaY) //Only do this bit if on a flying path
+			if (nextWaypointPos.Y > player.Position.Y && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving] && !IgnoreDeltaY) //Only do this bit if on a flying path
 			{
 				// walk->fly transition (TODO: reconsider?)
 				if (Service.Condition[ConditionFlag.Mounted])
@@ -181,7 +187,8 @@ public class FollowPath : IDisposable
 
 			_camera.Enabled = Service.Config.AlignCameraToMovement;
 			_camera.SpeedH = _camera.SpeedV = 360.Degrees();
-			_camera.DesiredAzimuth = Angle.FromDirectionXZ(_movement.DesiredPosition - player.Position) + 180.Degrees();
+			var cameraDir = _movement.SmoothedDirectionH ?? Angle.FromDirectionXZ(steerTarget - player.Position);
+			_camera.DesiredAzimuth = cameraDir + 180.Degrees();
 			_camera.DesiredAltitude = Service.Config.AlignCameraHeight.Degrees();
 		}
 	}
@@ -263,6 +270,130 @@ public class FollowPath : IDisposable
 	{
 		_cornerCutWaypointPos = null;
 		_cornerCutLastLosCheckPos = null;
+		_lookaheadWaypointPos = null;
+		_lookaheadLastPos = null;
+		_lookaheadCachedTarget = null;
+		_lookaheadPopLastLosPos = null;
+	}
+
+	private bool HasSteeringLineOfSight(Vector3 from, Vector3 to)
+	{
+		var query = _manager.Query;
+		if (query == null)
+			return false;
+		return IgnoreDeltaY ? query.HasMeshLineOfSight(from, to) : query.HasVolumeLineOfSight(from, to);
+	}
+
+	private float SteeringDistance(Vector3 a, Vector3 b)
+	{
+		if (!IgnoreDeltaY)
+			return Vector3.Distance(a, b);
+		var dx = a.X - b.X;
+		var dz = a.Z - b.Z;
+		return MathF.Sqrt(dx * dx + dz * dz);
+	}
+
+	private bool CanUseLookahead()
+	{
+		if (!Service.Config.EnableLookaheadSteering || Waypoints.Count < 2)
+			return false;
+		if (Waypoints[0].Type != Navmesh.AreaId.Default || Waypoints[1].Type != Navmesh.AreaId.Default)
+			return false;
+		if (!IgnoreDeltaY && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving])
+			return false;
+		return true;
+	}
+
+	private bool ShouldPopForLookahead(Vector3 playerPos, float distToSeg)
+	{
+		if (!CanUseLookahead())
+			return false;
+
+		var lookahead = Service.Config.LookaheadDistance;
+		var wp0 = Waypoints[0].Position;
+		var wp1 = Waypoints[1].Position;
+		var popRadius = MathF.Max(Tolerance, lookahead * 0.5f);
+
+		var nearCorner = distToSeg <= popRadius;
+		var mergedOntoNext = false;
+		if (!nearCorner && distToSeg <= lookahead)
+		{
+			var p = playerPos;
+			var a = wp0;
+			var b = wp1;
+			if (IgnoreDeltaY)
+			{
+				p.Y = 0;
+				a.Y = 0;
+				b.Y = 0;
+			}
+			mergedOntoNext = DistanceToLineSegment(p, a, b) <= MathF.Max(Tolerance, 0.5f) && Vector3.Dot(p - a, b - a) > 0f;
+		}
+
+		if (!nearCorner && !mergedOntoNext)
+			return false;
+
+		if (_lookaheadPopLastLosPos is { } lastPop && (playerPos - lastPop).LengthSquared() < 0.04f)
+			return false;
+
+		_lookaheadPopLastLosPos = playerPos;
+		return HasSteeringLineOfSight(playerPos, wp1);
+	}
+
+	private Vector3 ComputeLookaheadTarget(Vector3 playerPos)
+	{
+		var wp0 = Waypoints[0].Position;
+		if (!CanUseLookahead())
+			return wp0;
+
+		var lookahead = Service.Config.LookaheadDistance;
+		var d0 = SteeringDistance(playerPos, wp0);
+		if (d0 >= lookahead)
+		{
+			_lookaheadWaypointPos = wp0;
+			_lookaheadLastPos = playerPos;
+			_lookaheadCachedTarget = wp0;
+			return wp0;
+		}
+
+		if (_lookaheadWaypointPos == wp0 && _lookaheadCachedTarget is { } cached && _lookaheadLastPos is { } lastPos && (playerPos - lastPos).LengthSquared() < 0.04f)
+			return cached;
+
+		var remaining = lookahead - d0;
+		var candidate = wp0;
+		var maxSegs = Math.Min(Waypoints.Count - 1, 4);
+		for (int i = 0; i < maxSegs; ++i)
+		{
+			if (Waypoints[i + 1].Type != Navmesh.AreaId.Default)
+				break;
+			var a = Waypoints[i].Position;
+			var b = Waypoints[i + 1].Position;
+			var segLen = SteeringDistance(a, b);
+			if (segLen >= remaining && segLen > 1e-4f)
+			{
+				candidate = Vector3.Lerp(a, b, remaining / segLen);
+				break;
+			}
+			remaining -= segLen;
+			candidate = b;
+		}
+
+		var chosen = wp0;
+		if (HasSteeringLineOfSight(playerPos, candidate))
+		{
+			chosen = candidate;
+		}
+		else
+		{
+			var half = Vector3.Lerp(wp0, candidate, 0.5f);
+			if (HasSteeringLineOfSight(playerPos, half))
+				chosen = half;
+		}
+
+		_lookaheadWaypointPos = wp0;
+		_lookaheadLastPos = playerPos;
+		_lookaheadCachedTarget = chosen;
+		return chosen;
 	}
 
 	private bool ShouldEarlyPopIntermediateWaypoint(Vector3 playerPos, float distToSeg)

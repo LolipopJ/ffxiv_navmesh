@@ -483,7 +483,7 @@ public class NavmeshQuery
 		var snappedFrom = snappedFromRc.RecastToSystem();
 		if (MathF.Abs(snappedFrom.Y - from.Y) > 2.0f)
 			return false;
-		DtRaycastHit hit = new();
+		DtRaycastHit hit = new() { path = [] };
 		var status = MeshQuery.Raycast(startRef, snappedFromRc, to.SystemToRecast(), _reachableFilter, 0, ref hit, 0);
 		if (!status.Succeeded() || hit.t < 1.0f)
 			return false;

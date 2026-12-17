@@ -50,6 +50,7 @@ public unsafe class OverrideMovement : IDisposable
 
     // true if player (or some other plugin) is pressing keys
     public bool UserInput { get; private set; }
+    public Angle? SmoothedDirectionH => _smoothedDirH;
 
     private bool _legacyMode;
     private Angle? _smoothedDirH;

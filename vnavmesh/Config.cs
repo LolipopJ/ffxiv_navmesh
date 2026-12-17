@@ -8,6 +8,16 @@ using System.IO;
 
 namespace Navmesh;
 
+public enum RandomizationPreset
+{
+    Default,
+    DailyBalanced,
+    MaxVariety,
+    HighFreqIpc,
+    TightCorridors,
+    PeriodicReplan,
+}
+
 public class Config
 {
     private const int _version = 1;
@@ -41,6 +51,8 @@ public class Config
     public float FlyingAltitudeBiasMax = 8.0f;
     public bool EnableIntermediateCornerCut = false;
     public float IntermediateCornerCutRadius = 0.75f;
+    public bool EnableLookaheadSteering = false;
+    public float LookaheadDistance = 2.5f;
     public bool EnableTurnSmoothing = false;
     public float TurnSmoothSpeedDeg = 540f;
     public int BuildMaxCores = 1;
@@ -124,10 +136,15 @@ public class Config
         {
             using (ImRaii.PushIndent())
             {
-                ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderFloat($"{Loc.T("config.randomness_multiplier")}###randomness_multiplier", ref RandomnessMultiplier, 0f, 1.0f, "%.2f"))
+                DrawRandomizationPresets();
+
+                ImGui.Spacing();
+                ImGui.Separator();
+                ImGui.TextDisabled(Loc.T("config.randomization_section.general"));
+
+                if (ImGui.Checkbox($"{Loc.T("config.apply_perturbation_to_ipc")}###apply_perturbation_to_ipc", ref ApplyPerturbationToIpcPathfind))
                     NotifyModified();
-                ImGuiComponents.HelpMarker(Loc.T("config.randomness_multiplier.help"));
+                ImGuiComponents.HelpMarker(Loc.T("config.apply_perturbation_to_ipc.help"));
 
                 if (ImGui.Checkbox($"{Loc.T("config.enable_random_replan")}###enable_random_replan", ref EnableRandomReplan))
                     NotifyModified();
@@ -156,6 +173,10 @@ public class Config
                         ImGuiComponents.HelpMarker(Loc.T("config.replan_take_over_manual.help"));
                     }
                 }
+
+                ImGui.Spacing();
+                ImGui.Separator();
+                ImGui.TextDisabled(Loc.T("config.randomization_section.ground"));
 
                 if (ImGui.Checkbox($"{Loc.T("config.enable_ground_cost_noise")}###enable_ground_cost_noise", ref EnableGroundCostNoise))
                     NotifyModified();
@@ -202,9 +223,9 @@ public class Config
                     }
                 }
 
-                if (ImGui.Checkbox($"{Loc.T("config.apply_perturbation_to_ipc")}###apply_perturbation_to_ipc", ref ApplyPerturbationToIpcPathfind))
-                    NotifyModified();
-                ImGuiComponents.HelpMarker(Loc.T("config.apply_perturbation_to_ipc.help"));
+                ImGui.Spacing();
+                ImGui.Separator();
+                ImGui.TextDisabled(Loc.T("config.randomization_section.flying"));
 
                 if (ImGui.Checkbox($"{Loc.T("config.enable_flying_altitude_bias")}###enable_flying_altitude_bias", ref EnableFlyingAltitudeBias))
                     NotifyModified();
@@ -221,18 +242,27 @@ public class Config
                     }
                 }
 
-                if (ImGui.Checkbox($"{Loc.T("config.enable_intermediate_corner_cut")}###enable_intermediate_corner_cut", ref EnableIntermediateCornerCut))
+                ImGui.SetNextItemWidth(200);
+                if (ImGui.SliderFloat($"{Loc.T("config.randomness_multiplier")}###randomness_multiplier", ref RandomnessMultiplier, 0f, 1.0f, "%.2f"))
                     NotifyModified();
-                ImGuiComponents.HelpMarker(Loc.T("config.enable_intermediate_corner_cut.help"));
+                ImGuiComponents.HelpMarker(Loc.T("config.randomness_multiplier.help"));
 
-                if (EnableIntermediateCornerCut)
+                ImGui.Spacing();
+                ImGui.Separator();
+                ImGui.TextDisabled(Loc.T("config.randomization_section.smoothing"));
+
+                if (ImGui.Checkbox($"{Loc.T("config.enable_lookahead_steering")}###enable_lookahead_steering", ref EnableLookaheadSteering))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_lookahead_steering.help"));
+
+                if (EnableLookaheadSteering)
                 {
                     using (ImRaii.PushIndent())
                     {
                         ImGui.SetNextItemWidth(200);
-                        if (ImGui.SliderFloat($"{Loc.T("config.intermediate_corner_cut_radius")}###intermediate_corner_cut_radius", ref IntermediateCornerCutRadius, 0.3f, 1.5f, "%.2f"))
+                        if (ImGui.SliderFloat($"{Loc.T("config.lookahead_distance")}###lookahead_distance", ref LookaheadDistance, 0.5f, 6.0f, "%.2f"))
                             NotifyModified();
-                        ImGuiComponents.HelpMarker(Loc.T("config.intermediate_corner_cut_radius.help"));
+                        ImGuiComponents.HelpMarker(Loc.T("config.lookahead_distance.help"));
                     }
                 }
 
@@ -251,6 +281,20 @@ public class Config
                     }
                 }
 
+                if (ImGui.Checkbox($"{Loc.T("config.enable_intermediate_corner_cut")}###enable_intermediate_corner_cut", ref EnableIntermediateCornerCut))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_intermediate_corner_cut.help"));
+
+                if (EnableIntermediateCornerCut)
+                {
+                    using (ImRaii.PushIndent())
+                    {
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderFloat($"{Loc.T("config.intermediate_corner_cut_radius")}###intermediate_corner_cut_radius", ref IntermediateCornerCutRadius, 0.3f, 1.5f, "%.2f"))
+                            NotifyModified();
+                        ImGuiComponents.HelpMarker(Loc.T("config.intermediate_corner_cut_radius.help"));
+                    }
+                }
             }
         }
         ImGui.Separator();
@@ -373,6 +417,127 @@ public class Config
         }
     }
 
+    public void ApplyRandomizationPreset(RandomizationPreset preset)
+    {
+        // Reset all randomization & smoothing fields to defaults first
+        RandomnessMultiplier = 1f;
+        EnableRandomReplan = false;
+        ReplanMinMs = 1500;
+        ReplanMaxMs = 6000;
+        ReplanTakeOverManualPath = false;
+        EnableGroundCostNoise = false;
+        GroundCostNoiseStrength = 0.6f;
+        EnableGroundWaypointOffset = false;
+        GroundWaypointOffsetRadius = 2.5f;
+        ApplyPerturbationToIpcPathfind = true;
+        EnableGroundCornerClearance = false;
+        GroundCornerClearanceMax = 0.8f;
+        EnableFlyingAltitudeBias = false;
+        FlyingAltitudeBiasMax = 8.0f;
+        EnableIntermediateCornerCut = false;
+        IntermediateCornerCutRadius = 0.75f;
+        EnableLookaheadSteering = false;
+        LookaheadDistance = 2.5f;
+        EnableTurnSmoothing = false;
+        TurnSmoothSpeedDeg = 540f;
+
+        switch (preset)
+        {
+            case RandomizationPreset.Default:
+                break;
+            case RandomizationPreset.DailyBalanced:
+                EnableGroundCostNoise = true;
+                EnableLookaheadSteering = true;
+                LookaheadDistance = 2.5f;
+                GroundCostNoiseStrength = 0.65f;
+                EnableGroundCornerClearance = true;
+                GroundCornerClearanceMax = 0.65f;
+                EnableFlyingAltitudeBias = true;
+                FlyingAltitudeBiasMax = 8.0f;
+                EnableTurnSmoothing = true;
+                TurnSmoothSpeedDeg = 540f;
+                break;
+            case RandomizationPreset.MaxVariety:
+                EnableGroundCostNoise = true;
+                EnableLookaheadSteering = true;
+                LookaheadDistance = 3.0f;
+                GroundCostNoiseStrength = 0.75f;
+                EnableGroundWaypointOffset = true;
+                GroundWaypointOffsetRadius = 2.75f;
+                EnableGroundCornerClearance = true;
+                GroundCornerClearanceMax = 0.8f;
+                EnableFlyingAltitudeBias = true;
+                FlyingAltitudeBiasMax = 12.0f;
+                EnableTurnSmoothing = true;
+                TurnSmoothSpeedDeg = 540f;
+                break;
+            case RandomizationPreset.HighFreqIpc:
+                EnableGroundCornerClearance = true;
+                EnableLookaheadSteering = true;
+                LookaheadDistance = 2.5f;
+                GroundCornerClearanceMax = 0.6f;
+                EnableFlyingAltitudeBias = true;
+                FlyingAltitudeBiasMax = 8.0f;
+                ApplyPerturbationToIpcPathfind = false;
+                EnableTurnSmoothing = true;
+                TurnSmoothSpeedDeg = 540f;
+                break;
+            case RandomizationPreset.TightCorridors:
+                EnableGroundCornerClearance = true;
+                EnableLookaheadSteering = true;
+                LookaheadDistance = 1.25f;
+                GroundCornerClearanceMax = 0.45f;
+                EnableTurnSmoothing = true;
+                TurnSmoothSpeedDeg = 630f;
+                break;
+            case RandomizationPreset.PeriodicReplan:
+                EnableRandomReplan = true;
+                EnableLookaheadSteering = true;
+                LookaheadDistance = 2.5f;
+                ReplanMinMs = 3000;
+                ReplanMaxMs = 6000;
+                ReplanTakeOverManualPath = false;
+                EnableGroundCostNoise = true;
+                GroundCostNoiseStrength = 0.6f;
+                EnableGroundCornerClearance = true;
+                GroundCornerClearanceMax = 0.65f;
+                EnableFlyingAltitudeBias = true;
+                FlyingAltitudeBiasMax = 8.0f;
+                EnableTurnSmoothing = true;
+                TurnSmoothSpeedDeg = 540f;
+                break;
+        }
+
+        SanitizeRandomizationSettings();
+        NotifyModified();
+    }
+
+    private void DrawRandomizationPresets()
+    {
+        ImGui.TextUnformatted(Loc.T("config.randomization_presets"));
+        ImGuiComponents.HelpMarker(Loc.T("config.randomization_presets.help"));
+
+        DrawPresetButton(RandomizationPreset.Default, "config.preset.default", "config.preset.default.tooltip", "preset_default");
+        ImGui.SameLine();
+        DrawPresetButton(RandomizationPreset.DailyBalanced, "config.preset.daily", "config.preset.daily.tooltip", "preset_daily");
+        ImGui.SameLine();
+        DrawPresetButton(RandomizationPreset.MaxVariety, "config.preset.max_variety", "config.preset.max_variety.tooltip", "preset_max_variety");
+
+        DrawPresetButton(RandomizationPreset.HighFreqIpc, "config.preset.high_freq_ipc", "config.preset.high_freq_ipc.tooltip", "preset_high_freq_ipc");
+        ImGui.SameLine();
+        DrawPresetButton(RandomizationPreset.TightCorridors, "config.preset.tight_corridors", "config.preset.tight_corridors.tooltip", "preset_tight_corridors");
+        ImGui.SameLine();
+        DrawPresetButton(RandomizationPreset.PeriodicReplan, "config.preset.periodic_replan", "config.preset.periodic_replan.tooltip", "preset_periodic_replan");
+    }
+
+    private void DrawPresetButton(RandomizationPreset preset, string labelKey, string tooltipKey, string id)
+    {
+        if (ImGui.Button($"{Loc.T(labelKey)}###{id}"))
+            ApplyRandomizationPreset(preset);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(Loc.T(tooltipKey));
+    }
+
     public void SanitizeRandomizationSettings()
     {
         ReplanMinMs = Math.Clamp(ReplanMinMs, 500, 30_000);
@@ -382,6 +547,7 @@ public class Config
         GroundCornerClearanceMax = float.IsFinite(GroundCornerClearanceMax) ? Math.Clamp(GroundCornerClearanceMax, 0.2f, 2.0f) : 0.8f;
         FlyingAltitudeBiasMax = float.IsFinite(FlyingAltitudeBiasMax) ? Math.Clamp(FlyingAltitudeBiasMax, 1.0f, 25.0f) : 8.0f;
         IntermediateCornerCutRadius = float.IsFinite(IntermediateCornerCutRadius) ? Math.Clamp(IntermediateCornerCutRadius, 0.3f, 1.5f) : 0.75f;
+        LookaheadDistance = float.IsFinite(LookaheadDistance) ? Math.Clamp(LookaheadDistance, 0.5f, 6.0f) : 2.5f;
         TurnSmoothSpeedDeg = float.IsFinite(TurnSmoothSpeedDeg) ? Math.Clamp(TurnSmoothSpeedDeg, 180f, 1080f) : 540f;
     }
 
