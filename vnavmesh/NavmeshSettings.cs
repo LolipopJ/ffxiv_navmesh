@@ -171,14 +171,14 @@ public class NavmeshSettings
 
         ImGui.Checkbox($"{Loc.T("settings.generate_edge_climb_links")}###generate_edge_climb_links", ref GenerateEdgeClimbLinks);
         ImGui.Checkbox($"{Loc.T("settings.generate_edge_jump_links")}###generate_edge_jump_links", ref GenerateEdgeJumpLinks);
-        DrawConfigFloat(ref GroundTolerance, 0, 50, 0.1f, "ground_tolerance", "settings.ground_tolerance", "settings.undocumented");
+        DrawConfigFloat(ref GroundTolerance, 0, 50, 0.1f, "ground_tolerance", "settings.ground_tolerance", "settings.ground_tolerance.help");
         DrawConfigFloat(ref ClimbDownDistance, 0, 100, 0.1f, "climb_down_distance", "settings.climb_down_distance", "settings.climb_down_distance.help");
-        DrawConfigFloat(ref ClimbDownMaxHeight, 0, 100, 0.5f, "climb_down_max_height", "settings.climb_down_max_height", "settings.undocumented");
-        DrawConfigFloat(ref ClimbDownMinHeight, 0, 100, 0.5f, "climb_down_min_height", "settings.climb_down_min_height", "settings.undocumented");
-        DrawConfigFloat(ref EdgeJumpEndDistance, 0, 100, 0.5f, "edge_jump_end_distance", "settings.edge_jump_end_distance", "settings.undocumented");
-        DrawConfigFloat(ref EdgeJumpHeight, 0, 10, 0.1f, "edge_jump_height", "settings.edge_jump_height", "settings.undocumented");
-        DrawConfigFloat(ref EdgeJumpMaxDrop, 0, 1000, 1.0f, "edge_jump_max_drop", "settings.edge_jump_max_drop", "settings.undocumented");
-        DrawConfigFloat(ref EdgeJumpMinDrop, 0, 100, 0.1f, "edge_jump_min_drop", "settings.edge_jump_min_drop", "settings.undocumented");
+        DrawConfigFloat(ref ClimbDownMaxHeight, 0, 100, 0.5f, "climb_down_max_height", "settings.climb_down_max_height", "settings.climb_down_max_height.help");
+        DrawConfigFloat(ref ClimbDownMinHeight, 0, 100, 0.5f, "climb_down_min_height", "settings.climb_down_min_height", "settings.climb_down_min_height.help");
+        DrawConfigFloat(ref EdgeJumpEndDistance, 0, 100, 0.5f, "edge_jump_end_distance", "settings.edge_jump_end_distance", "settings.edge_jump_end_distance.help");
+        DrawConfigFloat(ref EdgeJumpHeight, 0, 10, 0.1f, "edge_jump_height", "settings.edge_jump_height", "settings.edge_jump_height.help");
+        DrawConfigFloat(ref EdgeJumpMaxDrop, 0, 1000, 1.0f, "edge_jump_max_drop", "settings.edge_jump_max_drop", "settings.edge_jump_max_drop.help");
+        DrawConfigFloat(ref EdgeJumpMinDrop, 0, 100, 0.1f, "edge_jump_min_drop", "settings.edge_jump_min_drop", "settings.edge_jump_min_drop.help");
     }
 
     private void DrawConfigFloat(ref float value, float min, float max, float increment, string id, string labelKey, string helpKey)

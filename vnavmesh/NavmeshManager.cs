@@ -30,12 +30,13 @@ public sealed class NavmeshManager : IDisposable
 	private volatile float _loadTaskProgress = -1;
 	public float LoadTaskProgress => _loadTaskProgress; // negative if load task is not running, otherwise in [0, 1] range
 
-	private CancellationTokenSource? _currentCTS; // this is signalled when mesh is unloaded, all pathfinding tasks that use it are then cancelled
+	private CancellationTokenSource? _currentCTS; // this is signalled when mesh is unloaded; cancels both mesh load and all linked query tasks
+	private CancellationTokenSource? _queryCTS; // linked to _currentCTS; signalled to cancel queued/in-progress pathfinding queries without reloading the mesh
 	private Task _lastLoadQueryTask; // we limit the concurrency to max 1 running task (otherwise we'd need multiple Query objects, which aren't lightweight); note that each task completes on main thread!
 
 	private int _numActivePathfinds;
-	public bool PathfindInProgress => _numActivePathfinds > 0;
-	public int NumQueuedPathfindRequests => _numActivePathfinds > 0 ? _numActivePathfinds - 1 : 0;
+	public bool PathfindInProgress => Volatile.Read(ref _numActivePathfinds) > 0;
+	public int NumQueuedPathfindRequests => Math.Max(0, Volatile.Read(ref _numActivePathfinds) - 1);
 
 	private DirectoryInfo _cacheDir;
 	private bool _disposed;
@@ -81,6 +82,7 @@ public sealed class NavmeshManager : IDisposable
 		if (CurrentKey.Length > 0)
 		{
 			var cts = _currentCTS = new();
+			_queryCTS = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
 			ExecuteWhenIdle(async cancel =>
 			{
 				_loadTaskProgress = 0;
@@ -164,6 +166,7 @@ public sealed class NavmeshManager : IDisposable
 
 		ClearState();
 		var cts = _currentCTS = new();
+		_queryCTS = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
 		ExecuteWhenIdle(() =>
 		{
 			if (_disposed || cts.IsCancellationRequested)
@@ -177,18 +180,31 @@ public sealed class NavmeshManager : IDisposable
 
 	private static bool InCutscene => Service.Condition[ConditionFlag.WatchingCutscene] || Service.Condition[ConditionFlag.OccupiedInCutSceneEvent];
 
+	public void CancelAllQueries()
+	{
+		if (_disposed || _currentCTS == null || Volatile.Read(ref _numActivePathfinds) == 0)
+			return;
+
+		var oldQueryCts = _queryCTS;
+		_queryCTS = CancellationTokenSource.CreateLinkedTokenSource(_currentCTS.Token);
+		if (oldQueryCts != null)
+		{
+			Log("Cancelling all pathfinding queries");
+			oldQueryCts.Cancel();
+			ExecuteWhenIdle(() => oldQueryCts.Dispose(), default);
+		}
+	}
+
 	public Task<List<Waypoint>> QueryPath(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false)
 	{
-		if (_currentCTS == null)
+		if (_currentCTS == null || _queryCTS == null)
 			throw new Exception($"Can't initiate query - navmesh is not loaded");
 
-		// task can be cancelled either by internal request (i.e. when navmesh is reloaded) or external
-		var combined = CancellationTokenSource.CreateLinkedTokenSource(_currentCTS.Token, externalCancel);
-		++_numActivePathfinds;
-		return ExecuteWhenIdle(async cancel =>
+		// task can be cancelled by navmesh reload (_currentCTS), query-only cancellation (_queryCTS), or external token
+		var combined = CancellationTokenSource.CreateLinkedTokenSource(_queryCTS.Token, externalCancel);
+		Interlocked.Increment(ref _numActivePathfinds);
+		var task = ExecuteWhenIdle(async cancel =>
 		{
-			using var autoDisposeCombined = combined;
-			using var autoDecrementCounter = new OnDispose(() => --_numActivePathfinds);
 			LogInfo($"Kicking off pathfind from {from} to {to}");
 			var path = await Task.Run(() =>
 			{
@@ -211,6 +227,12 @@ public sealed class NavmeshManager : IDisposable
 			Log($"Pathfinding done: {path.Count} waypoints");
 			return path;
 		}, combined.Token);
+		_ = task.ContinueWith(_ =>
+		{
+			Interlocked.Decrement(ref _numActivePathfinds);
+			combined.Dispose();
+		}, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+		return task;
 	}
 
 	public async Task<List<Vector3>> QueryPathBasic(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0)
@@ -335,13 +357,16 @@ public sealed class NavmeshManager : IDisposable
 			return; // already cleared
 
 		var cts = _currentCTS;
+		var queryCts = _queryCTS;
 		_currentCTS = null;
+		_queryCTS = null;
 		cts.Cancel();
+		queryCts?.Cancel();
 		Log("Queueing state clear");
 		ExecuteWhenIdle(() =>
 		{
 			Log("Clearing state");
-			_numActivePathfinds = 0;
+			queryCts?.Dispose();
 			cts.Dispose();
 			OnNavmeshChanged?.Invoke(null, null);
 			Query = null;

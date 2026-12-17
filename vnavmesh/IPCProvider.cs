@@ -22,7 +22,7 @@ class IPCProvider : IDisposable
 		RegisterFunc("Nav.PathfindWithTolerance", (Vector3 from, Vector3 to, bool fly, float range) => navmeshManager.QueryPathBasic(from, to, fly, range));
 		RegisterFunc("Nav.PathfindAvoid", (Vector3 from, Vector3 to, bool fly, Vector3 avoidCenter, float avoidRadius) => navmeshManager.QueryPathBasic(from, to, fly, avoidCenter: avoidCenter, avoidRadius: avoidRadius));
 		RegisterFunc("Nav.PathfindCancelable", (Vector3 from, Vector3 to, bool fly, CancellationToken cancel) => navmeshManager.QueryPathBasic(from, to, fly, externalCancel: cancel));
-		RegisterAction("Nav.PathfindCancelAll", () => navmeshManager.Reload(true));
+		RegisterAction("Nav.PathfindCancelAll", navmeshManager.CancelAllQueries);
 		RegisterFunc("Nav.PathfindInProgress", () => navmeshManager.PathfindInProgress);
 		RegisterFunc("Nav.PathfindNumQueued", () => navmeshManager.NumQueuedPathfindRequests);
 		RegisterFunc("Nav.IsAutoLoad", () => Service.Config.AutoLoadNavmesh);

@@ -16,6 +16,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Consolidate `Reload`, `Rebuild`, `Clear cache & rebuild`, build progress, and active zone key into a unified action bar at the top of the main window, removing duplicate build buttons from the Config and Navmesh Manager tabs.
 - Clarify that Navmesh Custom edits are one-off debug overrides, add buttons to import from or save to Config's custom navmesh settings, and add a help marker explaining that `Load existing territory customization` only applies code hooks.
 - Keep the base mesh status (`Ready` / build percentage) visible in DTR when detailed query status is disabled, appending concise `Pathfinding` and `Moving` suffixes instead of replacing the entire status.
+- Rename the `Randomness Multiplier` setting label to `Flying randomness multiplier` to clarify that it applies only to flying (voxel) pathfinding.
 
 ### Fixed
 
@@ -26,5 +27,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Enforce min/max clamping, step increments, and sanitization in `NavmeshSettings.Draw()`, raise `EdgeJumpMaxDrop` upper bound to `1000`, and switch `NumTiles` inputs to power-of-2 dropdowns (`1`–`32`).
 - Cache and render 3D debug preview lines (with waypoint count) for the `Pathfind` test button in the Navmesh Custom tab.
 - Disable the `Restore default properties` button and `Custom Navmesh Properties` section in Config when custom navmesh settings are turned off.
+- Correct Recast parameter help tooltips (`AgentMaxClimb`, `DetailMaxSampleError`, `RegionMergeSize`) and document all seven edge climb/jump link parameters across all locales.
+- Decouple `vnavmesh.Nav.PathfindCancelAll` IPC from full navmesh reloads by cancelling only queued and in-progress pathfinding queries via a dedicated query cancellation token.
 
 [unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/commits/master
