@@ -92,9 +92,13 @@ public class MainWindow : Window, IDisposable
 		{
 			if (ImGui.Button($"{Loc.T("window.bar.reload")}###bar_reload"))
 				_manager.Reload(true);
+			if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+				ImGui.SetTooltip(Loc.T("window.bar.reload.tooltip"));
 			ImGui.SameLine();
 			if (ImGui.Button($"{Loc.T("window.bar.rebuild")}###bar_rebuild"))
 				_manager.Reload(false);
+			if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+				ImGui.SetTooltip(Loc.T("window.bar.rebuild.tooltip"));
 			ImGui.SameLine();
 			if (ImGui.Button($"{Loc.T("window.bar.clear_cache_rebuild")}###bar_clear_cache_rebuild"))
 				_manager.ClearAllCacheAndRebuild();

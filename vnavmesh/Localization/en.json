@@ -1,7 +1,9 @@
 {
   "window.title": "Navmesh",
   "window.bar.reload": "Reload",
+  "window.bar.reload.tooltip": "Loads the current zone from cache, or resumes an interrupted build from its saved checkpoint.",
   "window.bar.rebuild": "Rebuild",
+  "window.bar.rebuild.tooltip": "Discards the current zone's cache and checkpoint, then rebuilds it from scratch.",
   "window.bar.clear_cache_rebuild": "Clear cache & rebuild",
   "window.bar.clear_cache_rebuild.tooltip": "Deletes all cached .navmesh and partial build checkpoint files in meshcache/ and immediately rebuilds the current zone. Other zones will automatically rebuild with your settings when entered.",
   "window.bar.cancel_build": "Cancel",

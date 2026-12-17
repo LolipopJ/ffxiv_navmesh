@@ -1,7 +1,9 @@
 {
   "window.title": "導航網格",
   "window.bar.reload": "重新載入 (Reload)",
+  "window.bar.reload.tooltip": "優先從快取載入目前區域；如果上次建置被中斷，會依據已有斷點繼續建置。",
   "window.bar.rebuild": "重建目前區域 (Rebuild)",
+  "window.bar.rebuild.tooltip": "清除目前區域的快取與斷點進度，從頭徹底重新建置目前區域。",
   "window.bar.clear_cache_rebuild": "清除快取並重建",
   "window.bar.clear_cache_rebuild.tooltip": "刪除 meshcache/ 中的所有 .navmesh 快取與斷點續建檔案並立即重建目前區域。其他區域將在進入時自動依你的設定重建。",
   "window.bar.cancel_build": "中斷建置",

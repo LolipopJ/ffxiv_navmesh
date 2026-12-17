@@ -1,7 +1,9 @@
 {
   "window.title": "导航网格",
   "window.bar.reload": "重新加载 (Reload)",
+  "window.bar.reload.tooltip": "优先从缓存加载当前区域；如果上次建图被中断，会基于已有断点继续构建。",
   "window.bar.rebuild": "重建当前区域 (Rebuild)",
+  "window.bar.rebuild.tooltip": "清除当前区域的缓存与断点进度，从头彻底重新构建当前区域。",
   "window.bar.clear_cache_rebuild": "清除缓存并重建",
   "window.bar.clear_cache_rebuild.tooltip": "删除 meshcache/ 中的所有 .navmesh 缓存与断点续建文件并立即重建当前区域。其他区域将在进入时自动按你的设置重建。",
   "window.bar.cancel_build": "中断构建",

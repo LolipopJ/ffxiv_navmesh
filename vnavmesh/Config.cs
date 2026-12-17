@@ -652,6 +652,8 @@ public class Config
         {
             if (ImGui.Button($"{Loc.T("window.bar.rebuild")}###config_navmesh_rebuild_{idSuffix}"))
                 navmeshManager.Reload(false);
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(Loc.T("window.bar.rebuild.tooltip"));
             ImGui.SameLine();
             if (ImGui.Button($"{Loc.T("window.bar.clear_cache_rebuild")}###config_navmesh_clear_rebuild_{idSuffix}"))
                 navmeshManager.ClearAllCacheAndRebuild();

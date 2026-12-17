@@ -56,7 +56,7 @@ Never commit secrets. Releases are published only by the manual `.github/workflo
 
 Do not edit `pluginmaster.json` by hand; it is generated from the verified release manifest. The release script updates `<Version>` in `vnavmesh/vnavmesh.csproj`; keep manifest metadata in `vnavmesh/vnavmesh.json` (including the fork `IconUrl`, `RepoUrl`, and `Tags`) current.
 
-Record user-visible changes in both `CHANGELOG.md` and `CHANGELOG.zh.md` under `## [Unreleased]` using Keep a Changelog categories (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`, and Chinese equivalents). Mark breaking changes with `**Breaking:**` / `**破坏性变更：**`. Release headings and compare links are rolled automatically by `.github/scripts/release_tools.py`.
+Record user-visible changes in both `CHANGELOG.md` and `CHANGELOG.zh.md` under `## [Unreleased]` using Keep a Changelog categories (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`, and Chinese equivalents). Mark breaking changes with `**Breaking:**` / `**破坏性变更：**`. Release headings and compare links are rolled automatically by `.github/scripts/release_tools.py`. Because these entries are injected into `vnavmesh.json` as Dalamud plugin release notes, keep them concise, user-facing, and free of internal implementation details (omit class/method/field names, internal flags, file extensions, or low-level algorithms; mention only user-visible behavior, commands, UI controls, or public IPC changes).
 
 ## Conventions
 
