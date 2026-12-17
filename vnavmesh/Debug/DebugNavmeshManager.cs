@@ -136,24 +136,25 @@ class DebugNavmeshManager : IDisposable
 
 	private void ExportBitmap(Navmesh navmesh, NavmeshQuery query, Vector3 startingPos)
 	{
-		var path = string.IsNullOrWhiteSpace(_bitmapExportPath)
+		var rawPath = _bitmapExportPath.Trim();
+		var path = string.IsNullOrEmpty(rawPath)
 			? Path.Combine(_configDirectory, "navmesh.bmp")
-			: _bitmapExportPath.Trim();
+			: Path.IsPathRooted(rawPath)
+				? rawPath
+				: Path.Combine(_configDirectory, rawPath);
 		try
 		{
 			var dir = Path.GetDirectoryName(path);
 			if (!string.IsNullOrEmpty(dir))
 				Directory.CreateDirectory(dir);
 			_manager.BuildBitmap([startingPos], path, 0.5f);
-			var msg = $"Bitmap exported: {path}";
-			Service.Log.Information(msg);
-			Service.ChatGui.Print($"[{Service.PluginInterface.Manifest.Name}] {msg}");
+			Service.Log.Information($"Bitmap exported: {path}");
+			Service.ChatGui.Print($"[{Service.PluginInterface.Manifest.Name}] {Loc.Format("chat.bitmap_exported", path)}");
 		}
 		catch (Exception ex)
 		{
-			var msg = $"Failed to export bitmap to {path}: {ex.Message}";
 			Service.Log.Error($"Failed to export bitmap to {path}: {ex}");
-			Service.ChatGui.PrintError($"[{Service.PluginInterface.Manifest.Name}] {msg}");
+			Service.ChatGui.PrintError($"[{Service.PluginInterface.Manifest.Name}] {Loc.Format("chat.bitmap_export_failed", path, ex.Message)}");
 		}
 	}
 

@@ -208,20 +208,18 @@ public class Config
                 ImGui.SetTooltip(Loc.T("config.clear_cache_rebuild.tooltip"));
         }
 
-        using (ImRaii.Disabled(!UseCustomNavmeshSettings))
+        if (ImGui.CollapsingHeader($"{Loc.T("config.custom_props_header")}###custom_navmesh_props"))
         {
-            if (ImGui.CollapsingHeader($"{Loc.T("config.custom_props_header")}###custom_navmesh_props"))
+            CustomNavmeshSettings ??= new NavmeshSettings();
+            if (CustomNavmeshSettings.NumTiles is not { Length: 3 })
+                CustomNavmeshSettings.Sanitize();
+            using (ImRaii.Disabled(!UseCustomNavmeshSettings))
+            using (ImRaii.PushIndent())
             {
-                CustomNavmeshSettings ??= new NavmeshSettings();
-                if (CustomNavmeshSettings.NumTiles is not { Length: 3 })
-                    CustomNavmeshSettings.Sanitize();
-                using (ImRaii.PushIndent())
-                {
-                    var before = CustomNavmeshSettings.ComputeHash();
-                    CustomNavmeshSettings.Draw();
-                    if (CustomNavmeshSettings.ComputeHash() != before)
-                        NotifyModified();
-                }
+                var before = CustomNavmeshSettings.ComputeHash();
+                CustomNavmeshSettings.Draw();
+                if (CustomNavmeshSettings.ComputeHash() != before)
+                    NotifyModified();
             }
         }
     }
@@ -303,6 +301,7 @@ public class Config
             CustomNavmeshSettings ??= new NavmeshSettings();
             CustomNavmeshSettings.Sanitize();
             Language = Loc.NormalizeConfigLanguage(Language);
+            StuckTolerance = float.IsFinite(StuckTolerance) ? Math.Clamp(StuckTolerance, 0.5f, 3f) : 0.5f;
             SanitizeRandomizationSettings();
         }
         catch (Exception e)

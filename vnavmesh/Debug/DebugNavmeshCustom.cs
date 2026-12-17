@@ -67,11 +67,12 @@ class DebugNavmeshCustom : IDisposable
 			}
 		}
 
-		private sealed record BuildResult(SceneDefinition Scene, NavmeshBuilder Builder, NavmeshQuery Query, IntermediateData Intermediates);
+		private sealed record BuildResult(SceneDefinition Scene, NavmeshBuilder Builder, NavmeshQuery Query, IntermediateData Intermediates, bool AppliedToRuntime);
 
 		private CancellationTokenSource? _cts;
 		private Task<BuildResult>? _task;
 		private NavmeshManager _manager = manager;
+		private bool _disposed;
 
 		public State CurrentState => _task == null ? State.NotBuilt : !_task.IsCompleted ? State.InProgress : _task.IsCanceled ? State.NotBuilt : _task.IsFaulted ? State.Failed : State.Ready;
 		public SceneDefinition? Scene => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Scene : null;
@@ -82,9 +83,11 @@ class DebugNavmeshCustom : IDisposable
 		public DtNavMeshQuery? MeshQuery => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Query.MeshQuery : null;
 		public VoxelMap? Volume => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Builder.Navmesh.Volume : null;
 		public VoxelPathfind? VolumeQuery => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Query.VolumeQuery : null;
+		public bool AppliedToRuntime => _task != null && _task.IsCompletedSuccessfully && _task.Result.AppliedToRuntime;
 
 		public void Dispose()
 		{
+			_disposed = true;
 			Clear();
 		}
 
@@ -124,7 +127,7 @@ class DebugNavmeshCustom : IDisposable
 				var intermediates = new IntermediateData(builder.NumTilesX, builder.NumTilesZ);
 				if (includeTiles)
 				{
-					foreach (var result in builder.BuildTiles())
+					foreach (var result in builder.BuildTiles(() => ct.ThrowIfCancellationRequested()))
 					{
 						ct.ThrowIfCancellationRequested();
 						intermediates.Tiles[result.tileX, result.tileZ] = result;
@@ -139,15 +142,16 @@ class DebugNavmeshCustom : IDisposable
 				ct.ThrowIfCancellationRequested();
 				var query = new NavmeshQuery(builder.Navmesh);
 				Service.Log.Debug($"navmesh build time: {timer.Value().TotalMilliseconds}ms");
-				if (includeTiles && applyToRuntime)
+				var applied = includeTiles && applyToRuntime;
+				if (applied)
 				{
 					await Service.Framework.Run(() =>
 					{
-						if (!ct.IsCancellationRequested)
+						if (!_disposed && !ct.IsCancellationRequested)
 							_manager.ReplaceMesh(builder.Navmesh);
-					});
+					}, ct);
 				}
-				return new BuildResult(scene, builder, query, intermediates);
+				return new BuildResult(scene, builder, query, intermediates, applied);
 			}
 			catch (OperationCanceledException)
 			{
@@ -257,7 +261,7 @@ class DebugNavmeshCustom : IDisposable
 		if (_previewPath != null)
 		{
 			ImGui.SameLine();
-			ImGui.TextUnformatted($"({_previewPath.Count} waypoints)");
+			ImGui.TextUnformatted(Loc.Format("debug.custom.waypoints_count", _previewPath.Count));
 			if (_previewPath.Count > 0)
 			{
 				var from = Service.ObjectTable.LocalPlayer?.Position ?? _previewPath[0].Position;
@@ -340,7 +344,9 @@ class DebugNavmeshCustom : IDisposable
 
 		using var dt = _tree.Node("Detour navmesh");
 		if (dt.Opened)
-			_tree.LeafNode("Loaded mesh replaced with custom build, check Navmesh Manager tab");
+			_tree.LeafNode(_navmesh.AppliedToRuntime
+				? "Loaded mesh replaced with custom build, check Navmesh Manager tab"
+				: "Custom build kept local for debugging (not applied to Navmesh Manager)");
 	}
 
 	private void Clear()

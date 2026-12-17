@@ -34,7 +34,7 @@ public class FollowPath : IDisposable
 
 	private Vector3? posPreviousFrame;
 
-	private int _millisecondsWithNoSignificantMovement = 0;
+	private double _millisecondsWithNoSignificantMovement = 0;
 
 	public event Action<Vector3, bool, float>? OnStuck;
 
@@ -126,7 +126,7 @@ public class FollowPath : IDisposable
 				{
 					float speed = Vector3.Distance(player.Position, posPreviousFrame.Value) / delta;
 					if (speed <= Service.Config.StuckTolerance)
-						_millisecondsWithNoSignificantMovement += (int)fwk.UpdateDelta.TotalMilliseconds;
+						_millisecondsWithNoSignificantMovement += fwk.UpdateDelta.TotalMilliseconds;
 					else
 						_millisecondsWithNoSignificantMovement = 0;
 

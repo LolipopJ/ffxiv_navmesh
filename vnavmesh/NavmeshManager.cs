@@ -38,6 +38,7 @@ public sealed class NavmeshManager : IDisposable
 	public int NumQueuedPathfindRequests => _numActivePathfinds > 0 ? _numActivePathfinds - 1 : 0;
 
 	private DirectoryInfo _cacheDir;
+	private bool _disposed;
 
 	public unsafe NavmeshManager(DirectoryInfo cacheDir)
 	{
@@ -50,6 +51,7 @@ public sealed class NavmeshManager : IDisposable
 
 	public void Dispose()
 	{
+		_disposed = true;
 		Log("Disposing");
 		ClearState();
 	}
@@ -157,10 +159,20 @@ public sealed class NavmeshManager : IDisposable
 
 	internal void ReplaceMesh(Navmesh mesh)
 	{
-		Navmesh = mesh;
-		Query = new(Navmesh);
-		Log($"Mesh replaced");
-		OnNavmeshChanged?.Invoke(Navmesh, Query);
+		if (_disposed)
+			return;
+
+		ClearState();
+		var cts = _currentCTS = new();
+		ExecuteWhenIdle(() =>
+		{
+			if (_disposed || cts.IsCancellationRequested)
+				return;
+			Navmesh = mesh;
+			Query = new(Navmesh);
+			Log($"Mesh replaced");
+			OnNavmeshChanged?.Invoke(Navmesh, Query);
+		}, cts.Token);
 	}
 
 	private static bool InCutscene => Service.Condition[ConditionFlag.WatchingCutscene] || Service.Condition[ConditionFlag.OccupiedInCutSceneEvent];

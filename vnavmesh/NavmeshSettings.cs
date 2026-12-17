@@ -184,7 +184,8 @@ public class NavmeshSettings
     private void DrawConfigFloat(ref float value, float min, float max, float increment, string id, string labelKey, string helpKey)
     {
         ImGui.SetNextItemWidth(300);
-        if (ImGui.InputFloat($"{Loc.T(labelKey)}###{id}", ref value, increment, increment * 10f))
+        var changed = ImGui.InputFloat($"{Loc.T(labelKey)}###{id}", ref value, increment, increment * 10f, "%.3f", ImGuiInputTextFlags.EnterReturnsTrue);
+        if (changed || ImGui.IsItemDeactivatedAfterEdit())
         {
             value = float.IsFinite(value) ? Math.Clamp(value, min, max) : min;
             Sanitize();
@@ -195,7 +196,8 @@ public class NavmeshSettings
     private void DrawConfigInt(ref int value, int min, int max, int increment, string id, string labelKey, string helpKey)
     {
         ImGui.SetNextItemWidth(300);
-        if (ImGui.InputInt($"{Loc.T(labelKey)}###{id}", ref value, increment, increment * 10))
+        var changed = ImGui.InputInt($"{Loc.T(labelKey)}###{id}", ref value, increment, increment * 10, flags: ImGuiInputTextFlags.EnterReturnsTrue);
+        if (changed || ImGui.IsItemDeactivatedAfterEdit())
         {
             value = Math.Clamp(value, min, max);
             Sanitize();

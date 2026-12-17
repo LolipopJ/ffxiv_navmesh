@@ -40,6 +40,7 @@ public unsafe class DebugGameCollision : IDisposable
 	private bool _showOnlyFlagVisit;
 
 	private HashSet<nint> _streamedMeshes = new();
+	private bool _gatheredThisFrame;
 	private BitMask _availableLayers;
 	private BitMask _availableMaterials;
 
@@ -122,6 +123,7 @@ public unsafe class DebugGameCollision : IDisposable
 
 	public void DrawVisualizers()
 	{
+		_gatheredThisFrame = false;
 		if (_meshDynamicBuilder != null)
 		{
 			_meshDynamicBuilder.Dispose();
@@ -142,6 +144,9 @@ public unsafe class DebugGameCollision : IDisposable
 
 	private void GatherInfo()
 	{
+		if (_gatheredThisFrame)
+			return;
+		_gatheredThisFrame = true;
 		_streamedMeshes.Clear();
 		_availableLayers.Reset();
 		_availableMaterials.Reset();
