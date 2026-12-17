@@ -5,6 +5,7 @@ using DotRecast.Core;
 using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using DotRecast.Recast;
+using Navmesh.Movement;
 using Navmesh.NavVolume;
 using System;
 using System.Collections.Generic;
@@ -192,6 +193,7 @@ class DebugNavmeshCustom : IDisposable
 
 	private Vector3 _dest = new();
 	private bool _applyToRuntime;
+	private List<Waypoint>? _previewPath;
 
 	private string _configDirectory;
 
@@ -250,7 +252,24 @@ class DebugNavmeshCustom : IDisposable
 		{
 			var player = Service.ObjectTable.LocalPlayer;
 			var playerPos = player?.Position ?? default;
-			_navmesh.Query!.PathfindMesh(playerPos, _dest, true, true, 0, new());
+			_previewPath = _navmesh.Query!.PathfindMesh(playerPos, _dest, true, true, 0, default);
+		}
+		if (_previewPath != null)
+		{
+			ImGui.SameLine();
+			ImGui.TextUnformatted($"({_previewPath.Count} waypoints)");
+			if (_previewPath.Count > 0)
+			{
+				var from = Service.ObjectTable.LocalPlayer?.Position ?? _previewPath[0].Position;
+				var color = 0xff00ff00u;
+				foreach (var (to, _) in _previewPath)
+				{
+					_dd.DrawWorldLine(from, to, color);
+					_dd.DrawWorldPointFilled(to, 3, 0xff0000ff);
+					from = to;
+					color = 0xff00ffffu;
+				}
+			}
 		}
 
 		var navmesh = _navmesh.Navmesh!;
@@ -326,6 +345,7 @@ class DebugNavmeshCustom : IDisposable
 
 	private void Clear()
 	{
+		_previewPath = null;
 		_drawExtracted?.Dispose();
 		_drawExtracted = null;
 		_globalHFC = null;

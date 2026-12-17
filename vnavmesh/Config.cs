@@ -186,8 +186,11 @@ public class Config
             ImGuiComponents.HelpMarker(Loc.T("config.preserve_territory_customizations.help"));
         }
 
-        if (ImGui.Button($"{Loc.T("config.restore_defaults")}###restore_defaults"))
-            ResetCustomNavmeshSettings();
+        using (ImRaii.Disabled(!UseCustomNavmeshSettings))
+        {
+            if (ImGui.Button($"{Loc.T("config.restore_defaults")}###restore_defaults"))
+                ResetCustomNavmeshSettings();
+        }
 
         if (manager != null)
         {
@@ -205,17 +208,20 @@ public class Config
                 ImGui.SetTooltip(Loc.T("config.clear_cache_rebuild.tooltip"));
         }
 
-        if (ImGui.CollapsingHeader($"{Loc.T("config.custom_props_header")}###custom_navmesh_props"))
+        using (ImRaii.Disabled(!UseCustomNavmeshSettings))
         {
-            CustomNavmeshSettings ??= new NavmeshSettings();
-            if (CustomNavmeshSettings.NumTiles is not { Length: 3 })
-                CustomNavmeshSettings.Sanitize();
-            using (ImRaii.PushIndent())
+            if (ImGui.CollapsingHeader($"{Loc.T("config.custom_props_header")}###custom_navmesh_props"))
             {
-                var before = CustomNavmeshSettings.ComputeHash();
-                CustomNavmeshSettings.Draw();
-                if (CustomNavmeshSettings.ComputeHash() != before)
-                    NotifyModified();
+                CustomNavmeshSettings ??= new NavmeshSettings();
+                if (CustomNavmeshSettings.NumTiles is not { Length: 3 })
+                    CustomNavmeshSettings.Sanitize();
+                using (ImRaii.PushIndent())
+                {
+                    var before = CustomNavmeshSettings.ComputeHash();
+                    CustomNavmeshSettings.Draw();
+                    if (CustomNavmeshSettings.ComputeHash() != before)
+                        NotifyModified();
+                }
             }
         }
     }

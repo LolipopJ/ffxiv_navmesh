@@ -103,6 +103,23 @@ public unsafe class DebugGameCollision : IDisposable
 		}
 	}
 
+	public void VisualizeAllColliders()
+	{
+		var framework = Framework.Instance();
+		if (framework == null || framework->BGCollisionModule == null || framework->BGCollisionModule->SceneManager == null)
+			return;
+
+		GatherInfo();
+		foreach (var s in framework->BGCollisionModule->SceneManager->Scenes)
+		{
+			if (s == null || s->Scene == null)
+				continue;
+			foreach (var coll in s->Scene->Colliders)
+				if (FilterCollider(coll))
+					VisualizeCollider(coll, _materialId, _materialMask, false);
+		}
+	}
+
 	public void DrawVisualizers()
 	{
 		if (_meshDynamicBuilder != null)
@@ -239,7 +256,7 @@ public unsafe class DebugGameCollision : IDisposable
 	private void DrawSceneColliders(Scene* s, int index)
 	{
 		using var n = _tree.Node($"Scene {index}: {s->NumColliders} colliders, {s->NumLoading} loading, streaming={SphereStr(s->StreamingSphere)}###scene_{index}");
-		if (n.SelectedOrHovered || Service.Config.ForceShowGameCollision)
+		if (n.SelectedOrHovered && !Service.Config.ForceShowGameCollision)
 			foreach (var coll in s->Colliders)
 				if (FilterCollider(coll))
 					VisualizeCollider(coll, _materialId, _materialMask, false);

@@ -56,6 +56,7 @@ public class NavmeshSettings
     public int[] NumTiles = [16, 8, 8];
 
 
+    private static readonly int[] _numTileOptions = [1, 2, 4, 8, 16, 32];
     public static readonly NavmeshSettings Default = new();
     private static readonly FieldInfo[] _instanceFields = typeof(NavmeshSettings).GetFields(BindingFlags.Public | BindingFlags.Instance);
 
@@ -164,9 +165,9 @@ public class NavmeshSettings
         DrawConfigInt(ref PolyMaxVerts, 3, 12, 1, "poly_max_verts", "settings.poly_max_verts", "settings.poly_max_verts.help"); // TODO: fix the limit to make it always suitable for detour
         DrawConfigFloat(ref DetailSampleDist, 0.0f, 16.0f, 1.0f, "detail_sample_dist", "settings.detail_sample_dist", "settings.detail_sample_dist.help"); // TODO: verify that it's actually in voxels
         DrawConfigFloat(ref DetailMaxSampleError, 0.0f, 16.0f, 1.0f, "detail_max_sample_error", "settings.detail_max_sample_error", "settings.detail_max_sample_error.help"); // TODO: verify that it's actually in voxels
-        DrawConfigInt(ref NumTiles[0], 1, 32, 1, "l1_tile_count", "settings.l1_tile_count", "settings.l1_tile_count.help");
-        DrawConfigInt(ref NumTiles[1], 1, 32, 1, "l2_tile_count", "settings.l2_tile_count", "settings.l2_tile_count.help");
-        DrawConfigInt(ref NumTiles[2], 1, 32, 1, "l3_voxel_count", "settings.l3_voxel_count", "settings.l3_voxel_count.help");
+        DrawConfigPow2IntCombo(ref NumTiles[0], "l1_tile_count", "settings.l1_tile_count", "settings.l1_tile_count.help");
+        DrawConfigPow2IntCombo(ref NumTiles[1], "l2_tile_count", "settings.l2_tile_count", "settings.l2_tile_count.help");
+        DrawConfigPow2IntCombo(ref NumTiles[2], "l3_voxel_count", "settings.l3_voxel_count", "settings.l3_voxel_count.help");
 
         ImGui.Checkbox($"{Loc.T("settings.generate_edge_climb_links")}###generate_edge_climb_links", ref GenerateEdgeClimbLinks);
         ImGui.Checkbox($"{Loc.T("settings.generate_edge_jump_links")}###generate_edge_jump_links", ref GenerateEdgeJumpLinks);
@@ -176,21 +177,52 @@ public class NavmeshSettings
         DrawConfigFloat(ref ClimbDownMinHeight, 0, 100, 0.5f, "climb_down_min_height", "settings.climb_down_min_height", "settings.undocumented");
         DrawConfigFloat(ref EdgeJumpEndDistance, 0, 100, 0.5f, "edge_jump_end_distance", "settings.edge_jump_end_distance", "settings.undocumented");
         DrawConfigFloat(ref EdgeJumpHeight, 0, 10, 0.1f, "edge_jump_height", "settings.edge_jump_height", "settings.undocumented");
-        DrawConfigFloat(ref EdgeJumpMaxDrop, 0, 100, 0.1f, "edge_jump_max_drop", "settings.edge_jump_max_drop", "settings.undocumented");
+        DrawConfigFloat(ref EdgeJumpMaxDrop, 0, 1000, 1.0f, "edge_jump_max_drop", "settings.edge_jump_max_drop", "settings.undocumented");
         DrawConfigFloat(ref EdgeJumpMinDrop, 0, 100, 0.1f, "edge_jump_min_drop", "settings.edge_jump_min_drop", "settings.undocumented");
     }
 
     private void DrawConfigFloat(ref float value, float min, float max, float increment, string id, string labelKey, string helpKey)
     {
         ImGui.SetNextItemWidth(300);
-        ImGui.InputFloat($"{Loc.T(labelKey)}###{id}", ref value);
+        if (ImGui.InputFloat($"{Loc.T(labelKey)}###{id}", ref value, increment, increment * 10f))
+        {
+            value = float.IsFinite(value) ? Math.Clamp(value, min, max) : min;
+            Sanitize();
+        }
         ImGuiComponents.HelpMarker(Loc.T(helpKey));
     }
 
     private void DrawConfigInt(ref int value, int min, int max, int increment, string id, string labelKey, string helpKey)
     {
         ImGui.SetNextItemWidth(300);
-        ImGui.InputInt($"{Loc.T(labelKey)}###{id}", ref value);
+        if (ImGui.InputInt($"{Loc.T(labelKey)}###{id}", ref value, increment, increment * 10))
+        {
+            value = Math.Clamp(value, min, max);
+            Sanitize();
+        }
+        ImGuiComponents.HelpMarker(Loc.T(helpKey));
+    }
+
+    private void DrawConfigPow2IntCombo(ref int value, string id, string labelKey, string helpKey)
+    {
+        ImGui.SetNextItemWidth(300);
+        using (var combo = ImRaii.Combo($"{Loc.T(labelKey)}###{id}", value.ToString()))
+        {
+            if (combo)
+            {
+                foreach (var opt in _numTileOptions)
+                {
+                    var selected = opt == value;
+                    if (ImGui.Selectable($"{opt}###{id}_{opt}", selected))
+                    {
+                        value = opt;
+                        Sanitize();
+                    }
+                    if (selected)
+                        ImGui.SetItemDefaultFocus();
+                }
+            }
+        }
         ImGuiComponents.HelpMarker(Loc.T(helpKey));
     }
 

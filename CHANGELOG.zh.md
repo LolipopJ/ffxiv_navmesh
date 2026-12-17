@@ -16,5 +16,9 @@
 - 禁止“仅重建场景提取”覆盖当前运行时导航网格，新增可选的“应用到当前运行时网格”开关并通过主线程调度替换网格，同时改为基于 `CancellationToken` 异步取消自定义构建以避免阻塞 UI 线程。
 - 将 `StuckTolerance` 默认值调整为 `0.5f` 以对齐滑块区间，在 `FollowPath` 中改用 `TotalSeconds` 并增加 `delta > 0f` 保护，同时将提示文案修正为每秒最小移动距离（速度阈值）。
 - 移除 Navmesh Manager 调试页中硬编码的 `D:\navmesh.bmp` 导出路径，改为默认指向插件配置目录的可编辑路径输入框，并补充目录创建与聊天栏/日志反馈。
+- 将 `ForceShowGameCollision` 的渲染移至 `MainWindow.EndFrame()`，使其在关闭主窗口或切换至其他标签页时依然生效。
+- 在 `NavmeshSettings.Draw()` 中实际执行范围裁剪、步进值与 `Sanitize()` 校验，将 `EdgeJumpMaxDrop` 上限提升至 `1000`，并将 `NumTiles` 改为 2 的幂下拉选择框（`1`–`32`）。
+- 为 Navmesh Custom 标签页的 `Pathfind` 按钮缓存寻路结果并绘制 3D 调试预览线与路点数量。
+- 未启用自定义导航网格属性时，一并禁用“恢复默认属性”按钮和“自定义导航网格属性”折叠区域。
 
 [unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/commits/master

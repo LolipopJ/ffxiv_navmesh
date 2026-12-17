@@ -51,6 +51,8 @@ public class MainWindow : Window, IDisposable
 
 	public void EndFrame()
 	{
+		if (Service.Config.ForceShowGameCollision)
+			_debugGameColl.VisualizeAllColliders();
 		_debugGameColl.DrawVisualizers();
 		if (Service.Config.ShowWaypoints)
 		{

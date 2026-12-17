@@ -16,5 +16,9 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Prevent custom extract-only rebuilds from overwriting the runtime navmesh, marshal optional runtime mesh replacement onto the main thread, and cancel custom builds asynchronously without blocking the UI thread.
 - Align the default `StuckTolerance` (`0.5f`) with its slider range, guard `FollowPath` stuck speed calculations against zero/negative frame deltas using `TotalSeconds`, and clarify the tooltip as a per-second speed threshold.
 - Replace the hardcoded `D:\navmesh.bmp` export path in the Navmesh Manager debug tab with an editable path defaulting to the plugin config directory, with directory creation and chat/log feedback.
+- Render `ForceShowGameCollision` from `MainWindow.EndFrame()` so game collision stays visible even when the main window is closed or on another tab.
+- Enforce min/max clamping, step increments, and sanitization in `NavmeshSettings.Draw()`, raise `EdgeJumpMaxDrop` upper bound to `1000`, and switch `NumTiles` inputs to power-of-2 dropdowns (`1`–`32`).
+- Cache and render 3D debug preview lines (with waypoint count) for the `Pathfind` test button in the Navmesh Custom tab.
+- Disable the `Restore default properties` button and `Custom Navmesh Properties` section in Config when custom navmesh settings are turned off.
 
 [unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/commits/master
