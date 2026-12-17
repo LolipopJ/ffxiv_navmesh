@@ -13,7 +13,12 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DotRecast.Detour", "DotReca
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{0643EB7F-5A16-4541-8F7B-B84691A37DA2}"
 	ProjectSection(SolutionItems) = preProject
-		.github\workflows\publish.yml = .github\workflows\publish.yml
+		.github\workflows\release.yml = .github\workflows\release.yml
+		.github\scripts\release.sh = .github\scripts\release.sh
+		.github\scripts\release_tools.py = .github\scripts\release_tools.py
+		CHANGELOG.md = CHANGELOG.md
+		CHANGELOG.zh.md = CHANGELOG.zh.md
+		pluginmaster.json = pluginmaster.json
 	EndProjectSection
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DotRecast.Detour.Extras", "DotRecast\src\DotRecast.Detour.Extras\DotRecast.Detour.Extras.csproj", "{55E26212-7003-F164-4095-7C1D49BE99ED}"

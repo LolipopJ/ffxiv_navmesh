@@ -2,8 +2,15 @@
   "Author": "veyn",
   "Name": "vnavmesh",
   "Punchline": "Move around!",
-  "Description": "Utility to automatically move the character around in the world, skilfully avoiding any obstacles.",
+  "Description": "[LolipopJ Edition] Utility to automatically move the character around in the world, skilfully avoiding any obstacles. More randomized movement patterns and better obstacle avoidance.",
   "InternalName": "vnavmesh",
   "ApplicableVersion": "any",
-  "IconUrl": "https://raw.githubusercontent.com/awgil/ffxiv_navmesh/8dab2e675e51a03b1827d94e77616a8144892a72/icon2.png"
+  "RepoUrl": "https://github.com/LolipopJ/ffxiv_navmesh",
+  "Tags": [
+    "movement",
+    "navigation",
+    "pathfinding",
+    "automation"
+  ],
+  "IconUrl": "https://raw.githubusercontent.com/LolipopJ/ffxiv_navmesh/master/icon.png"
 }

@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.2.3.16 or v1.2.3.16)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CSPROJ_PATH: vnavmesh/vnavmesh.csproj
+      CHANGELOG_PATH: CHANGELOG.md
+      CHANGELOG_ZH_PATH: CHANGELOG.zh.md
+      ZIP_PATH: vnavmesh/bin/Release/vnavmesh/latest.zip
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Validate release branch and version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: bash .github/scripts/release.sh validate-version
+
+      - name: Prepare or resume GitHub Release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: bash .github/scripts/release.sh prepare-release
+
+      - name: Setup .NET 10
+        if: steps.release.outputs.upload_latest == 'true'
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Download Dalamud assemblies
+        if: steps.release.outputs.upload_latest == 'true'
+        shell: bash
+        run: bash .github/scripts/release.sh download-dalamud
+
+      - name: Update .csproj version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: python3 .github/scripts/release_tools.py bump-csproj "${CSPROJ_PATH}" "${VERSION}"
+
+      - name: Restore and build Release
+        if: steps.release.outputs.upload_latest == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: bash .github/scripts/release.sh build-release
+
+      - name: Upload and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          UPLOAD_LATEST: ${{ steps.release.outputs.upload_latest }}
+          UPLOAD_UPDATE: ${{ steps.release.outputs.upload_update }}
+          IS_DRAFT: ${{ steps.release.outputs.draft }}
+        shell: bash
+        run: bash .github/scripts/release.sh publish-release
+
+      - name: Verify public ZIP, update changelog and pluginmaster.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          UPLOAD_LATEST: ${{ steps.release.outputs.upload_latest }}
+        shell: bash
+        run: bash .github/scripts/release.sh finalize-release

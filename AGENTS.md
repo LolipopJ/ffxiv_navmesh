@@ -26,7 +26,11 @@ vnavmesh/                        Dalamud plugin (Dalamud.NET.Sdk/15.0.0, .NET 10
   Render/                        SharpDX D3D11 helpers and analytic debug meshes
   Debug/                         ImGui debug views and OBJ export
 DotRecast/                       Git submodule (pinned fork: xanunderscore/DotRecast)
-.github/workflows/               Dynamis publish workflows (publish.yml, publish-testing.yml)
+.github/workflows/               Self-hosted release workflow (release.yml)
+.github/scripts/                 Release pipeline scripts (release.sh, release_tools.py)
+CHANGELOG.md                     English changelog (Keep a Changelog)
+CHANGELOG.zh.md                  Simplified Chinese changelog
+pluginmaster.json                Generated Dalamud plugin repository catalog
 docs/                            Reference PDFs (Recast slides, MCP paper)
 TODO                             Open design notes and planned optimizations
 ```
@@ -48,7 +52,11 @@ There is no automated unit-test project in `vnavmesh.sln`. Match verification to
 
 ## Secrets and releases
 
-Never commit secrets or publisher keys (`PUBLISHER_KEY` lives in GitHub Secrets). `.github/workflows/publish.yml` publishes via `xanunderscore/DynamisPublishAction` (`plugin_id: 48`) on pushes to `master`/`testing` and manual `workflow_dispatch`; `.github/workflows/publish-testing.yml` runs on `t*.*.*.*` tags. Update `<Version>` in `vnavmesh/vnavmesh.csproj` and manifest fields in `vnavmesh/vnavmesh.json` only when cutting a release or explicitly asked.
+Never commit secrets. Releases are published only by the manual `.github/workflows/release.yml` workflow (`workflow_dispatch` with a version input, run from `master`) using the repository `GITHUB_TOKEN`. The pipeline tags `v<version>`, restores with `--locked-mode`, builds Release, injects the bilingual changelog and `LastUpdate` into the packaged `vnavmesh.json`, uploads `latest.zip` and a copy as `update.zip`, verifies the public assets, computes total download counts, writes `pluginmaster.json`, and commits the version, changelog, and catalog updates as `chore(release): v<version>`.
+
+Do not edit `pluginmaster.json` by hand; it is generated from the verified release manifest. The release script updates `<Version>` in `vnavmesh/vnavmesh.csproj`; keep manifest metadata in `vnavmesh/vnavmesh.json` (including the fork `IconUrl`, `RepoUrl`, and `Tags`) current.
+
+Record user-visible changes in both `CHANGELOG.md` and `CHANGELOG.zh.md` under `## [Unreleased]` using Keep a Changelog categories (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`, and Chinese equivalents). Mark breaking changes with `**Breaking:**` / `**破坏性变更：**`. Release headings and compare links are rolled automatically by `.github/scripts/release_tools.py`.
 
 ## Conventions
 
