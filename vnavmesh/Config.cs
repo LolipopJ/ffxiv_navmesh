@@ -22,7 +22,7 @@ public class Config
     public bool ForceShowGameCollision;
     public bool CancelMoveOnUserInput;
     public bool StopOnStuck = false;
-    public float StuckTolerance = 0.05f;
+    public float StuckTolerance = 0.5f;
     public int StuckTimeoutMs = 500;
     public bool RetryOnStuck = true;
     public float RandomnessMultiplier = 1f;

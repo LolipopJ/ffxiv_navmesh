@@ -121,23 +121,22 @@ public class FollowPath : IDisposable
 		{
 			if (Service.Config.StopOnStuck && posPreviousFrame.HasValue)
 			{
-				float delta = fwk.UpdateDelta.Milliseconds / 1000f;
-				float distance = Vector3.Distance(player.Position, posPreviousFrame.Value) / delta;
-				if (distance <= Service.Config.StuckTolerance)
+				var delta = (float)fwk.UpdateDelta.TotalSeconds;
+				if (delta > 0f)
 				{
-					_millisecondsWithNoSignificantMovement += fwk.UpdateDelta.Milliseconds;
-				}
-				else
-				{
-					_millisecondsWithNoSignificantMovement = 0;
-				}
+					float speed = Vector3.Distance(player.Position, posPreviousFrame.Value) / delta;
+					if (speed <= Service.Config.StuckTolerance)
+						_millisecondsWithNoSignificantMovement += (int)fwk.UpdateDelta.TotalMilliseconds;
+					else
+						_millisecondsWithNoSignificantMovement = 0;
 
-				if (_millisecondsWithNoSignificantMovement >= Service.Config.StuckTimeoutMs)
-				{
-					var destination = Waypoints[^1];
-					Stop();
-					OnStuck?.Invoke(destination.Position, !IgnoreDeltaY, DestinationTolerance);
-					return;
+					if (_millisecondsWithNoSignificantMovement >= Service.Config.StuckTimeoutMs)
+					{
+						var destination = Waypoints[^1];
+						Stop();
+						OnStuck?.Invoke(destination.Position, !IgnoreDeltaY, DestinationTolerance);
+						return;
+					}
 				}
 			}
 

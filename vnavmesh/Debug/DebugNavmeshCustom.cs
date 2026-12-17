@@ -9,6 +9,7 @@ using Navmesh.NavVolume;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Navmesh.Debug;
@@ -65,80 +66,92 @@ class DebugNavmeshCustom : IDisposable
 			}
 		}
 
-		// results - should not be accessed while task is running
-		private SceneDefinition? _scene;
-		private NavmeshBuilder? _builder;
-		private NavmeshQuery? _query;
-		private IntermediateData? _intermediates;
-		private Task? _task;
+		private sealed record BuildResult(SceneDefinition Scene, NavmeshBuilder Builder, NavmeshQuery Query, IntermediateData Intermediates);
+
+		private CancellationTokenSource? _cts;
+		private Task<BuildResult>? _task;
 		private NavmeshManager _manager = manager;
 
-		public State CurrentState => _task == null ? State.NotBuilt : !_task.IsCompleted ? State.InProgress : _task.IsFaulted ? State.Failed : State.Ready;
-		public SceneDefinition? Scene => _task != null && _task.IsCompletedSuccessfully ? _scene : null;
-		public SceneExtractor? Extractor => _task != null && _task.IsCompletedSuccessfully ? _builder?.Scene : null;
-		public IntermediateData? Intermediates => _task != null && _task.IsCompletedSuccessfully ? _intermediates : null;
-		public NavmeshQuery? Query => _task != null && _task.IsCompletedSuccessfully ? _query : null;
-		public DtNavMesh? Navmesh => _task != null && _task.IsCompletedSuccessfully ? _builder?.Navmesh.Mesh : null;
-		public DtNavMeshQuery? MeshQuery => _task != null && _task.IsCompletedSuccessfully ? _query?.MeshQuery : null;
-		public VoxelMap? Volume => _task != null && _task.IsCompletedSuccessfully ? _builder?.Navmesh.Volume : null;
-		public VoxelPathfind? VolumeQuery => _task != null && _task.IsCompletedSuccessfully ? _query?.VolumeQuery : null;
+		public State CurrentState => _task == null ? State.NotBuilt : !_task.IsCompleted ? State.InProgress : _task.IsCanceled ? State.NotBuilt : _task.IsFaulted ? State.Failed : State.Ready;
+		public SceneDefinition? Scene => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Scene : null;
+		public SceneExtractor? Extractor => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Builder.Scene : null;
+		public IntermediateData? Intermediates => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Intermediates : null;
+		public NavmeshQuery? Query => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Query : null;
+		public DtNavMesh? Navmesh => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Builder.Navmesh.Mesh : null;
+		public DtNavMeshQuery? MeshQuery => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Query.MeshQuery : null;
+		public VoxelMap? Volume => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Builder.Navmesh.Volume : null;
+		public VoxelPathfind? VolumeQuery => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Query.VolumeQuery : null;
 
 		public void Dispose()
 		{
 			Clear();
 		}
 
-		public void Rebuild(Customization settings, bool includeTiles)
+		public void Rebuild(Customization settings, bool includeTiles, bool applyToRuntime)
 		{
 			Clear();
 			Service.Log.Debug("[navmesh] extract from scene");
-			_scene = new();
-			_scene.FillFromActiveLayout();
+			var scene = new SceneDefinition();
+			scene.FillFromActiveLayout();
 			Service.Log.Debug("[navmesh] schedule async build");
-			_task = Task.Run(() => BuildNavmesh(_scene, settings, includeTiles));
+			var cts = new CancellationTokenSource();
+			_cts = cts;
+			var ct = cts.Token;
+			_task = Task.Run(() => BuildNavmesh(scene, settings, includeTiles, applyToRuntime, ct), ct);
 		}
 
 		public void Clear()
 		{
-			if (_task != null)
+			if (_cts != null)
 			{
-				if (!_task.IsCompleted)
-					_task.Wait();
-				_task.Dispose();
-				_task = null;
+				_cts.Cancel();
+				_cts.Dispose();
+				_cts = null;
 			}
-			_scene = null;
-			_builder = null;
-			_query = null;
-			_intermediates = null;
-			//GC.Collect();
+			_task = null;
 		}
 
-		private void BuildNavmesh(SceneDefinition scene, NavmeshCustomization customization, bool includeTiles)
+		private async Task<BuildResult> BuildNavmesh(SceneDefinition scene, NavmeshCustomization customization, bool includeTiles, bool applyToRuntime, CancellationToken ct)
 		{
 			try
 			{
 				var timer = Timer.Create();
-				_builder = new(scene, customization);
-
-				List<((int X, int Z), Task<NavmeshBuilder.Intermediates> Task)> _tiles = [];
+				ct.ThrowIfCancellationRequested();
+				var builder = new NavmeshBuilder(scene, customization);
 
 				// create tile data and add to navmesh
-				_intermediates = new(_builder.NumTilesX, _builder.NumTilesZ);
+				var intermediates = new IntermediateData(builder.NumTilesX, builder.NumTilesZ);
 				if (includeTiles)
 				{
-					foreach (var result in _builder.BuildTiles())
-						_intermediates.Tiles[result.tileX, result.tileZ] = result;
+					foreach (var result in builder.BuildTiles())
+					{
+						ct.ThrowIfCancellationRequested();
+						intermediates.Tiles[result.tileX, result.tileZ] = result;
+					}
 
 					//int x = 9, z = 15;
-					//_intermediates.Tiles[x, z] = _builder.BuildTile(x, z);
+					//intermediates.Tiles[x, z] = builder.BuildTile(x, z);
 					Service.Log.Debug("running customization code");
-					customization.CustomizeMesh(_builder.Navmesh, [.. scene.FestivalLayers]);
+					customization.CustomizeMesh(builder.Navmesh, [.. scene.FestivalLayers]);
 				}
 
-				_query = new(_builder.Navmesh);
+				ct.ThrowIfCancellationRequested();
+				var query = new NavmeshQuery(builder.Navmesh);
 				Service.Log.Debug($"navmesh build time: {timer.Value().TotalMilliseconds}ms");
-				_manager.ReplaceMesh(_builder.Navmesh);
+				if (includeTiles && applyToRuntime)
+				{
+					await Service.Framework.Run(() =>
+					{
+						if (!ct.IsCancellationRequested)
+							_manager.ReplaceMesh(builder.Navmesh);
+					});
+				}
+				return new BuildResult(scene, builder, query, intermediates);
+			}
+			catch (OperationCanceledException)
+			{
+				Service.Log.Debug("[navmesh] custom build cancelled");
+				throw;
 			}
 			catch (Exception ex)
 			{
@@ -178,6 +191,7 @@ class DebugNavmeshCustom : IDisposable
 	private PerTile[,]? _debugTiles;
 
 	private Vector3 _dest = new();
+	private bool _applyToRuntime;
 
 	private string _configDirectory;
 
@@ -191,10 +205,8 @@ class DebugNavmeshCustom : IDisposable
 
 	public void Dispose()
 	{
-		_drawExtracted?.Dispose();
-		if (_debugTiles != null)
-			foreach (var t in _debugTiles)
-				t?.Dispose();
+		Clear();
+		_navmesh.Dispose();
 	}
 
 	public void Draw()
@@ -209,18 +221,19 @@ class DebugNavmeshCustom : IDisposable
 			}
 		}
 
+		ImGui.Checkbox($"{Loc.T("debug.custom.apply_to_runtime")}###custom_apply_runtime", ref _applyToRuntime);
 		using (var d = ImRaii.Disabled(_navmesh.CurrentState == AsyncBuilder.State.InProgress))
 		{
 			if (ImGui.Button($"{Loc.T("debug.custom.rebuild_navmesh")}###custom_rebuild"))
 			{
 				Clear();
-				_navmesh.Rebuild(_settings, true);
+				_navmesh.Rebuild(_settings, true, _applyToRuntime);
 			}
 			ImGui.SameLine();
 			if (ImGui.Button($"{Loc.T("debug.custom.rebuild_extract_only")}###custom_rebuild_extract"))
 			{
 				Clear();
-				_navmesh.Rebuild(_settings, false);
+				_navmesh.Rebuild(_settings, false, false);
 			}
 			ImGui.SameLine();
 			var stateText = _navmesh.CurrentState switch { AsyncBuilder.State.Ready => Loc.T("debug.custom.state.ready"), AsyncBuilder.State.InProgress => Loc.T("debug.custom.state.in_progress"), _ => Loc.T("debug.custom.state.not_ready") };

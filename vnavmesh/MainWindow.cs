@@ -24,7 +24,7 @@ public class MainWindow : Window, IDisposable
 		_path = path;
 		_configDirectory = configDir;
 		_debugGameColl = new(_dd);
-		_debugNavmeshManager = new(_dd, _debugGameColl, manager, path, move, dtr);
+		_debugNavmeshManager = new(_dd, _debugGameColl, manager, path, move, dtr, _configDirectory);
 		_debugNavmeshCustom = new(_dd, _debugGameColl, manager, _configDirectory);
 		_debugLayout = new(_dd, _debugGameColl);
 		Loc.LanguageChanged += UpdateWindowTitle;

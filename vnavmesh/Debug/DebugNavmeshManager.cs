@@ -3,6 +3,7 @@ using Navmesh.Localization;
 using Navmesh.Movement;
 using Navmesh.NavVolume;
 using System;
+using System.IO;
 using System.Numerics;
 
 namespace Navmesh.Debug;
@@ -21,8 +22,10 @@ class DebugNavmeshManager : IDisposable
 	private DebugDetourNavmesh? _drawNavmesh;
 	private DebugVoxelMap? _debugVoxelMap;
 	private DebugLinks? _debugLinks;
+	private string _configDirectory;
+	private string _bitmapExportPath;
 
-	public DebugNavmeshManager(DebugDrawer dd, DebugGameCollision coll, NavmeshManager manager, FollowPath path, AsyncMoveRequest move, DTRProvider dtr)
+	public DebugNavmeshManager(DebugDrawer dd, DebugGameCollision coll, NavmeshManager manager, FollowPath path, AsyncMoveRequest move, DTRProvider dtr, string configDir)
 	{
 		_manager = manager;
 		_path = path;
@@ -30,6 +33,8 @@ class DebugNavmeshManager : IDisposable
 		_dtr = dtr;
 		_dd = dd;
 		_coll = coll;
+		_configDirectory = configDir;
+		_bitmapExportPath = Path.Combine(configDir, "navmesh.bmp");
 		_manager.OnNavmeshChanged += OnNavmeshChanged;
 	}
 
@@ -77,6 +82,9 @@ class DebugNavmeshManager : IDisposable
 		ImGui.SameLine();
 		ImGui.TextUnformatted(Loc.Format("debug.manager.current_target", _target));
 
+		ImGui.SetNextItemWidth(260);
+		ImGui.InputText($"{Loc.T("debug.manager.export_bitmap_path")}###mgr_export_bmp_path", ref _bitmapExportPath, 512);
+		ImGui.SameLine();
 		if (ImGui.Button($"{Loc.T("debug.manager.export_bitmap")}###mgr_export_bmp"))
 			ExportBitmap(_manager.Navmesh, _manager.Query, playerPos);
 
@@ -128,7 +136,25 @@ class DebugNavmeshManager : IDisposable
 
 	private void ExportBitmap(Navmesh navmesh, NavmeshQuery query, Vector3 startingPos)
 	{
-		_manager.BuildBitmap([startingPos], "D:\\navmesh.bmp", 0.5f);
+		var path = string.IsNullOrWhiteSpace(_bitmapExportPath)
+			? Path.Combine(_configDirectory, "navmesh.bmp")
+			: _bitmapExportPath.Trim();
+		try
+		{
+			var dir = Path.GetDirectoryName(path);
+			if (!string.IsNullOrEmpty(dir))
+				Directory.CreateDirectory(dir);
+			_manager.BuildBitmap([startingPos], path, 0.5f);
+			var msg = $"Bitmap exported: {path}";
+			Service.Log.Information(msg);
+			Service.ChatGui.Print($"[{Service.PluginInterface.Manifest.Name}] {msg}");
+		}
+		catch (Exception ex)
+		{
+			var msg = $"Failed to export bitmap to {path}: {ex.Message}";
+			Service.Log.Error($"Failed to export bitmap to {path}: {ex}");
+			Service.ChatGui.PrintError($"[{Service.PluginInterface.Manifest.Name}] {msg}");
+		}
 	}
 
 	private void OnNavmeshChanged(Navmesh? navmesh, NavmeshQuery? query)
