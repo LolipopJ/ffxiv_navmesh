@@ -109,7 +109,7 @@ public class MainWindow : Window, IDisposable
 			{
 				using (var tab = ImRaii.TabItem($"{Loc.T("tab.config")}###tab_config"))
 					if (tab)
-						Service.Config.Draw();
+						Service.Config.Draw(_manager);
 				using (var tab = ImRaii.TabItem($"{Loc.T("tab.layout")}###tab_layout"))
 					if (tab)
 						_debugLayout.Draw();

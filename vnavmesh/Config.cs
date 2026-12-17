@@ -5,6 +5,7 @@ using Navmesh.Localization;
 using Newtonsoft.Json.Linq;
 using System;
 using System.IO;
+using System.Numerics;
 
 namespace Navmesh;
 
@@ -62,9 +63,18 @@ public class Config
 
     private static readonly int realMaxCores = Environment.ProcessorCount;
 
+    internal int Revision { get; private set; }
+    private int _activeNavmeshPresetRev = -1;
+    private NavmeshSettingsPreset? _activeNavmeshPreset;
+    private static readonly (RandomizationPreset Preset, Config Template)[] _randomizationPresetTemplates = BuildRandomizationPresetTemplates();
+
     public event Action? Modified;
 
-    public void NotifyModified() => Modified?.Invoke();
+    public void NotifyModified()
+    {
+        Revision++;
+        Modified?.Invoke();
+    }
 
     public NavmeshSettings GetEffectiveNavmeshSettings(NavmeshCustomization customization)
     {
@@ -82,7 +92,16 @@ public class Config
         NotifyModified();
     }
 
-    public void Draw()
+    public void ApplyCustomNavmeshPreset(NavmeshSettingsPreset preset)
+    {
+        CustomNavmeshSettings ??= new NavmeshSettings();
+        CustomNavmeshSettings.ApplyPreset(preset);
+        if (preset != NavmeshSettingsPreset.Default)
+            UseCustomNavmeshSettings = true;
+        NotifyModified();
+    }
+
+    public void Draw(NavmeshManager? navmeshManager = null)
     {
         DrawLanguageSelector();
         ImGui.Separator();
@@ -309,11 +328,7 @@ public class Config
             ImGuiComponents.HelpMarker(Loc.T("config.preserve_territory_customizations.help"));
         }
 
-        using (ImRaii.Disabled(!UseCustomNavmeshSettings))
-        {
-            if (ImGui.Button($"{Loc.T("config.restore_defaults")}###restore_defaults"))
-                ResetCustomNavmeshSettings();
-        }
+        DrawCustomNavmeshPresets(navmeshManager);
 
         if (ImGui.CollapsingHeader($"{Loc.T("config.custom_props_header")}###custom_navmesh_props"))
         {
@@ -328,6 +343,7 @@ public class Config
                 if (CustomNavmeshSettings.ComputeHash() != before)
                     NotifyModified();
             }
+            DrawCustomNavmeshRebuildPrompt(navmeshManager, "props");
         }
     }
 
@@ -410,6 +426,7 @@ public class Config
             Language = Loc.NormalizeConfigLanguage(Language);
             StuckTolerance = float.IsFinite(StuckTolerance) ? Math.Clamp(StuckTolerance, 0.5f, 3f) : 0.5f;
             SanitizeRandomizationSettings();
+            Revision++;
         }
         catch (Exception e)
         {
@@ -512,30 +529,154 @@ public class Config
         NotifyModified();
     }
 
+    public RandomizationPreset? GetActiveRandomizationPreset()
+    {
+        foreach (var (preset, template) in _randomizationPresetTemplates)
+            if (MatchesRandomizationTemplate(template))
+                return preset;
+        return null;
+    }
+
+    public NavmeshSettingsPreset? GetActiveCustomNavmeshPreset()
+    {
+        if (_activeNavmeshPresetRev == Revision)
+            return _activeNavmeshPreset;
+        _activeNavmeshPresetRev = Revision;
+        if (!UseCustomNavmeshSettings)
+            _activeNavmeshPreset = NavmeshSettingsPreset.Default;
+        else
+        {
+            CustomNavmeshSettings ??= new NavmeshSettings();
+            _activeNavmeshPreset = CustomNavmeshSettings.MatchPreset();
+        }
+        return _activeNavmeshPreset;
+    }
+
+    private static (RandomizationPreset, Config)[] BuildRandomizationPresetTemplates()
+    {
+        var presets = Enum.GetValues<RandomizationPreset>();
+        var result = new (RandomizationPreset, Config)[presets.Length];
+        for (int i = 0; i < presets.Length; ++i)
+        {
+            var cfg = new Config();
+            cfg.ApplyRandomizationPreset(presets[i]);
+            result[i] = (presets[i], cfg);
+        }
+        return result;
+    }
+
+    private bool MatchesRandomizationTemplate(Config t)
+    {
+        static bool FloatEq(float a, float b) => MathF.Abs(a - b) < 1e-4f;
+        if (!FloatEq(RandomnessMultiplier, t.RandomnessMultiplier) ||
+            ApplyPerturbationToIpcPathfind != t.ApplyPerturbationToIpcPathfind ||
+            EnableRandomReplan != t.EnableRandomReplan ||
+            EnableGroundCostNoise != t.EnableGroundCostNoise ||
+            EnableGroundWaypointOffset != t.EnableGroundWaypointOffset ||
+            EnableGroundCornerClearance != t.EnableGroundCornerClearance ||
+            EnableFlyingAltitudeBias != t.EnableFlyingAltitudeBias ||
+            EnableIntermediateCornerCut != t.EnableIntermediateCornerCut ||
+            EnableLookaheadSteering != t.EnableLookaheadSteering ||
+            EnableTurnSmoothing != t.EnableTurnSmoothing)
+            return false;
+        if (EnableRandomReplan && (ReplanMinMs != t.ReplanMinMs || ReplanMaxMs != t.ReplanMaxMs || ReplanTakeOverManualPath != t.ReplanTakeOverManualPath))
+            return false;
+        if (EnableGroundCostNoise && !FloatEq(GroundCostNoiseStrength, t.GroundCostNoiseStrength))
+            return false;
+        if (EnableGroundWaypointOffset && !FloatEq(GroundWaypointOffsetRadius, t.GroundWaypointOffsetRadius))
+            return false;
+        if (EnableGroundCornerClearance && !FloatEq(GroundCornerClearanceMax, t.GroundCornerClearanceMax))
+            return false;
+        if (EnableFlyingAltitudeBias && !FloatEq(FlyingAltitudeBiasMax, t.FlyingAltitudeBiasMax))
+            return false;
+        if (EnableIntermediateCornerCut && !FloatEq(IntermediateCornerCutRadius, t.IntermediateCornerCutRadius))
+            return false;
+        if (EnableLookaheadSteering && !FloatEq(LookaheadDistance, t.LookaheadDistance))
+            return false;
+        if (EnableTurnSmoothing && !FloatEq(TurnSmoothSpeedDeg, t.TurnSmoothSpeedDeg))
+            return false;
+        return true;
+    }
+
     private void DrawRandomizationPresets()
     {
         ImGui.TextUnformatted(Loc.T("config.randomization_presets"));
         ImGuiComponents.HelpMarker(Loc.T("config.randomization_presets.help"));
 
-        DrawPresetButton(RandomizationPreset.Default, "config.preset.default", "config.preset.default.tooltip", "preset_default");
+        var active = GetActiveRandomizationPreset();
+        DrawPresetButton(RandomizationPreset.Default, "config.preset.default", "config.preset.default.tooltip", "preset_default", active == RandomizationPreset.Default);
         ImGui.SameLine();
-        DrawPresetButton(RandomizationPreset.DailyBalanced, "config.preset.daily", "config.preset.daily.tooltip", "preset_daily");
+        DrawPresetButton(RandomizationPreset.DailyBalanced, "config.preset.daily", "config.preset.daily.tooltip", "preset_daily", active == RandomizationPreset.DailyBalanced);
         ImGui.SameLine();
-        DrawPresetButton(RandomizationPreset.MaxVariety, "config.preset.max_variety", "config.preset.max_variety.tooltip", "preset_max_variety");
+        DrawPresetButton(RandomizationPreset.MaxVariety, "config.preset.max_variety", "config.preset.max_variety.tooltip", "preset_max_variety", active == RandomizationPreset.MaxVariety);
 
-        DrawPresetButton(RandomizationPreset.HighFreqIpc, "config.preset.high_freq_ipc", "config.preset.high_freq_ipc.tooltip", "preset_high_freq_ipc");
+        DrawPresetButton(RandomizationPreset.HighFreqIpc, "config.preset.high_freq_ipc", "config.preset.high_freq_ipc.tooltip", "preset_high_freq_ipc", active == RandomizationPreset.HighFreqIpc);
         ImGui.SameLine();
-        DrawPresetButton(RandomizationPreset.TightCorridors, "config.preset.tight_corridors", "config.preset.tight_corridors.tooltip", "preset_tight_corridors");
+        DrawPresetButton(RandomizationPreset.TightCorridors, "config.preset.tight_corridors", "config.preset.tight_corridors.tooltip", "preset_tight_corridors", active == RandomizationPreset.TightCorridors);
         ImGui.SameLine();
-        DrawPresetButton(RandomizationPreset.PeriodicReplan, "config.preset.periodic_replan", "config.preset.periodic_replan.tooltip", "preset_periodic_replan");
+        DrawPresetButton(RandomizationPreset.PeriodicReplan, "config.preset.periodic_replan", "config.preset.periodic_replan.tooltip", "preset_periodic_replan", active == RandomizationPreset.PeriodicReplan);
     }
 
-    private void DrawPresetButton(RandomizationPreset preset, string labelKey, string tooltipKey, string id)
+    private void DrawPresetButton(RandomizationPreset preset, string labelKey, string tooltipKey, string id, bool isActive)
     {
-        if (ImGui.Button($"{Loc.T(labelKey)}###{id}"))
+        if (DrawSelectablePresetButton(labelKey, tooltipKey, id, isActive))
             ApplyRandomizationPreset(preset);
+    }
+
+    private void DrawCustomNavmeshPresets(NavmeshManager? navmeshManager)
+    {
+        ImGui.TextUnformatted(Loc.T("config.navmesh_presets"));
+        ImGuiComponents.HelpMarker(Loc.T("config.navmesh_presets.help"));
+
+        var active = GetActiveCustomNavmeshPreset();
+        DrawCustomNavmeshPresetButton(NavmeshSettingsPreset.Default, "config.navmesh_preset.default", "config.navmesh_preset.default.tooltip", "navmesh_preset_default", active == NavmeshSettingsPreset.Default);
+        ImGui.SameLine();
+        DrawCustomNavmeshPresetButton(NavmeshSettingsPreset.StableDirect, "config.navmesh_preset.stable_direct", "config.navmesh_preset.stable_direct.tooltip", "navmesh_preset_stable_direct", active == NavmeshSettingsPreset.StableDirect);
+        ImGui.SameLine();
+        DrawCustomNavmeshPresetButton(NavmeshSettingsPreset.NaturalVariety, "config.navmesh_preset.natural_variety", "config.navmesh_preset.natural_variety.tooltip", "navmesh_preset_natural_variety", active == NavmeshSettingsPreset.NaturalVariety);
+        ImGui.SameLine();
+        DrawCustomNavmeshPresetButton(NavmeshSettingsPreset.HighVariety, "config.navmesh_preset.high_variety", "config.navmesh_preset.high_variety.tooltip", "navmesh_preset_high_variety", active == NavmeshSettingsPreset.HighVariety);
+
+        DrawCustomNavmeshRebuildPrompt(navmeshManager, "presets");
+    }
+
+    private static void DrawCustomNavmeshRebuildPrompt(NavmeshManager? navmeshManager, string idSuffix)
+    {
+        if (navmeshManager is not { IsCurrentNavmeshOutdated: true })
+            return;
+
+        ImGui.Spacing();
+        using (ImRaii.PushColor(ImGuiCol.Text, new Vector4(1.0f, 0.85f, 0.35f, 1.0f)))
+            ImGui.TextWrapped(Loc.T("config.navmesh_rebuild_needed"));
+        using (ImRaii.Disabled(navmeshManager.LoadTaskProgress >= 0))
+        {
+            if (ImGui.Button($"{Loc.T("window.bar.rebuild")}###config_navmesh_rebuild_{idSuffix}"))
+                navmeshManager.Reload(false);
+            ImGui.SameLine();
+            if (ImGui.Button($"{Loc.T("window.bar.clear_cache_rebuild")}###config_navmesh_clear_rebuild_{idSuffix}"))
+                navmeshManager.ClearAllCacheAndRebuild();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(Loc.T("window.bar.clear_cache_rebuild.tooltip"));
+        }
+    }
+
+    private void DrawCustomNavmeshPresetButton(NavmeshSettingsPreset preset, string labelKey, string tooltipKey, string id, bool isActive)
+    {
+        if (DrawSelectablePresetButton(labelKey, tooltipKey, id, isActive))
+            ApplyCustomNavmeshPreset(preset);
+    }
+
+    private static bool DrawSelectablePresetButton(string labelKey, string tooltipKey, string id, bool isActive)
+    {
+        var style = ImGui.GetStyle();
+        using var btnColor = ImRaii.PushColor(ImGuiCol.Button, style.Colors[(int)ImGuiCol.ButtonActive], isActive);
+        using var hoverColor = ImRaii.PushColor(ImGuiCol.ButtonHovered, style.Colors[(int)ImGuiCol.ButtonActive], isActive);
+        using var borderColor = ImRaii.PushColor(ImGuiCol.Border, style.Colors[(int)ImGuiCol.CheckMark], isActive);
+        using var borderSize = ImRaii.PushStyle(ImGuiStyleVar.FrameBorderSize, 1.5f, isActive);
+        var clicked = ImGui.Button($"{Loc.T(labelKey)}###{id}");
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(Loc.T(tooltipKey));
+        return clicked;
     }
 
     public void SanitizeRandomizationSettings()

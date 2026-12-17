@@ -11,6 +11,14 @@ using System.Reflection;
 
 namespace Navmesh;
 
+public enum NavmeshSettingsPreset
+{
+    Default,
+    StableDirect,
+    NaturalVariety,
+    HighVariety,
+}
+
 public class NavmeshSettings
 {
     [Flags]
@@ -69,6 +77,7 @@ public class NavmeshSettings
     private static readonly int[] _numTileOptions = [1, 2, 4, 8, 16, 32];
     public static readonly NavmeshSettings Default = new();
     private static readonly FieldInfo[] _instanceFields = typeof(NavmeshSettings).GetFields(BindingFlags.Public | BindingFlags.Instance);
+    private static readonly (NavmeshSettingsPreset Preset, string CanonicalJson)[] _presetCanonicalJsons = BuildPresetCanonicalJsons();
 
     public NavmeshSettings Clone()
     {
@@ -76,6 +85,71 @@ public class NavmeshSettings
         copy.NumTiles = NumTiles is { Length: 3 } ? [.. NumTiles] : [.. Default.NumTiles];
         copy.Sanitize();
         return copy;
+    }
+
+    public void CopyFrom(NavmeshSettings source)
+    {
+        foreach (var field in _instanceFields)
+        {
+            var val = field.GetValue(source);
+            if (field.FieldType == typeof(int[]) && val is int[] arr)
+                field.SetValue(this, (int[])arr.Clone());
+            else
+                field.SetValue(this, val);
+        }
+    }
+
+    public void ApplyPreset(NavmeshSettingsPreset preset)
+    {
+        CopyFrom(Default);
+        switch (preset)
+        {
+            case NavmeshSettingsPreset.Default:
+                break;
+            case NavmeshSettingsPreset.StableDirect:
+                PolyMaxEdgeLen = 24f;
+                RegionMergeSize = 30f;
+                NumTiles = [16, 8, 4];
+                break;
+            case NavmeshSettingsPreset.NaturalVariety:
+                PolyMaxEdgeLen = 8f;
+                PolyMaxVerts = 4;
+                RegionMergeSize = 12f;
+                Partitioning = RcPartition.LAYERS;
+                NumTiles = [16, 8, 8];
+                break;
+            case NavmeshSettingsPreset.HighVariety:
+                PolyMaxEdgeLen = 5f;
+                PolyMaxVerts = 3;
+                RegionMinSize = 4f;
+                RegionMergeSize = 8f;
+                Partitioning = RcPartition.LAYERS;
+                NumTiles = [16, 16, 8];
+                break;
+        }
+        Sanitize();
+    }
+
+    public NavmeshSettingsPreset? MatchPreset()
+    {
+        var json = ToCanonicalJson();
+        foreach (var (preset, presetJson) in _presetCanonicalJsons)
+            if (json == presetJson)
+                return preset;
+        return null;
+    }
+
+    private static (NavmeshSettingsPreset, string)[] BuildPresetCanonicalJsons()
+    {
+        var presets = Enum.GetValues<NavmeshSettingsPreset>();
+        var result = new (NavmeshSettingsPreset, string)[presets.Length];
+        for (int i = 0; i < presets.Length; ++i)
+        {
+            var settings = new NavmeshSettings();
+            settings.ApplyPreset(presets[i]);
+            result[i] = (presets[i], settings.ToCanonicalJson());
+        }
+        return result;
     }
 
     public void Sanitize()

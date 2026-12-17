@@ -42,6 +42,30 @@ public sealed class NavmeshManager : IDisposable
 
 	private DirectoryInfo _cacheDir;
 	private bool _disposed;
+	private NavmeshCustomization? _loadedCustomization;
+	private Navmesh? _outdatedCheckMesh;
+	private int _outdatedCheckConfigRev = -1;
+	private bool _isCurrentNavmeshOutdated;
+
+	public bool IsCurrentNavmeshOutdated
+	{
+		get
+		{
+			var mesh = Navmesh;
+			var cust = _loadedCustomization;
+			if (mesh == null || cust == null)
+				return false;
+			var rev = Service.Config.Revision;
+			if (ReferenceEquals(_outdatedCheckMesh, mesh) && _outdatedCheckConfigRev == rev)
+				return _isCurrentNavmeshOutdated;
+			var effective = Service.Config.GetEffectiveNavmeshSettings(cust);
+			var expected = NavmeshSettings.ComputeEffectiveVersion(cust, effective);
+			_outdatedCheckMesh = mesh;
+			_outdatedCheckConfigRev = rev;
+			_isCurrentNavmeshOutdated = mesh.CustomizationVersion != expected;
+			return _isCurrentNavmeshOutdated;
+		}
+	}
 
 	public unsafe NavmeshManager(DirectoryInfo cacheDir)
 	{
@@ -114,6 +138,7 @@ public sealed class NavmeshManager : IDisposable
 				Log($"Kicking off build for '{cacheKey}' (reload={allowLoadFromCache})");
 				var navmesh = await Task.Run(() => BuildNavmesh(scene, cacheKey, allowLoadFromCache, cancel), cancel);
 				Log($"Mesh loaded: '{cacheKey}'");
+				_loadedCustomization = NavmeshCustomizationRegistry.ForTerritory(scene.TerritoryID);
 				Navmesh = navmesh;
 				Query = new(Navmesh);
 
@@ -389,6 +414,7 @@ public sealed class NavmeshManager : IDisposable
 			queryCts?.Dispose();
 			cts.Dispose();
 			OnNavmeshChanged?.Invoke(null, null);
+			_loadedCustomization = null;
 			Query = null;
 			Navmesh = null;
 		}, default);

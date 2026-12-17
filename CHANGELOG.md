@@ -9,6 +9,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 ### Added
 
 - Add permanent custom navmesh property settings with optional per-territory overrides, automatic cache invalidation, and rebuild/clear-cache controls, including the `/vnav rebuildall` command.
+- Add randomness-oriented custom navmesh property presets (`Default`, `Stable Direct`, `Natural Variety`, `High Variety`) with an inline rebuild prompt when the loaded zone mesh is outdated.
 - Add periodic random replanning for active paths, plus optional ground path perturbation through polygon edge cost noise and intermediate waypoint offsets.
 - Add optional ground corner clearance jitter, flying cruise altitude bias, intermediate waypoint corner-cut tolerance, turn-rate smoothing, and a toggle to apply enabled perturbations to third-party `Nav.Pathfind*` IPC queries.
 
