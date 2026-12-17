@@ -1,6 +1,7 @@
-﻿using Dalamud.Interface.Utility.Raii;
+using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Navmesh.Debug;
+using Navmesh.Localization;
 using Navmesh.Movement;
 using System;
 
@@ -17,7 +18,7 @@ public class MainWindow : Window, IDisposable
 	private DebugLayout _debugLayout;
 	private string _configDirectory;
 
-	public MainWindow(NavmeshManager manager, FollowPath path, AsyncMoveRequest move, DTRProvider dtr, string configDir) : base("Navmesh")
+	public MainWindow(NavmeshManager manager, FollowPath path, AsyncMoveRequest move, DTRProvider dtr, string configDir) : base(BuildWindowTitle())
 	{
 		_manager = manager;
 		_path = path;
@@ -26,16 +27,22 @@ public class MainWindow : Window, IDisposable
 		_debugNavmeshManager = new(_dd, _debugGameColl, manager, path, move, dtr);
 		_debugNavmeshCustom = new(_dd, _debugGameColl, manager, _configDirectory);
 		_debugLayout = new(_dd, _debugGameColl);
+		Loc.LanguageChanged += UpdateWindowTitle;
 	}
 
 	public void Dispose()
 	{
+		Loc.LanguageChanged -= UpdateWindowTitle;
 		_debugLayout.Dispose();
 		_debugNavmeshCustom.Dispose();
 		_debugNavmeshManager.Dispose();
 		_debugGameColl.Dispose();
 		_dd.Dispose();
 	}
+
+	private static string BuildWindowTitle() => $"{Loc.T("window.title")}###vnavmesh_main";
+
+	private void UpdateWindowTitle() => WindowName = BuildWindowTitle();
 
 	public void StartFrame()
 	{
@@ -70,19 +77,19 @@ public class MainWindow : Window, IDisposable
 		{
 			if (tabs)
 			{
-				using (var tab = ImRaii.TabItem("Config"))
+				using (var tab = ImRaii.TabItem($"{Loc.T("tab.config")}###tab_config"))
 					if (tab)
 						Service.Config.Draw(_manager);
-				using (var tab = ImRaii.TabItem("Layout"))
+				using (var tab = ImRaii.TabItem($"{Loc.T("tab.layout")}###tab_layout"))
 					if (tab)
 						_debugLayout.Draw();
-				using (var tab = ImRaii.TabItem("Collision"))
+				using (var tab = ImRaii.TabItem($"{Loc.T("tab.collision")}###tab_collision"))
 					if (tab)
 						_debugGameColl.Draw();
-				using (var tab = ImRaii.TabItem("Navmesh manager"))
+				using (var tab = ImRaii.TabItem($"{Loc.T("tab.navmesh_manager")}###tab_navmesh_manager"))
 					if (tab)
 						_debugNavmeshManager.Draw();
-				using (var tab = ImRaii.TabItem("Navmesh custom"))
+				using (var tab = ImRaii.TabItem($"{Loc.T("tab.navmesh_custom")}###tab_navmesh_custom"))
 					if (tab)
 						_debugNavmeshCustom.Draw();
 			}

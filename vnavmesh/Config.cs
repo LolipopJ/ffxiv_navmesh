@@ -1,6 +1,7 @@
 ﻿using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
+using Navmesh.Localization;
 using Newtonsoft.Json.Linq;
 using System;
 using System.IO;
@@ -11,6 +12,7 @@ public class Config
 {
     private const int _version = 1;
 
+    public string Language = Loc.Auto;
     public bool AutoLoadNavmesh = true;
     public bool EnableDTR = true;
     public bool ShowQueryStatusInDTR = true;
@@ -61,127 +63,130 @@ public class Config
 
     public void Draw(NavmeshManager? manager = null)
     {
-        if (ImGui.Checkbox("Automatically load/build navigation data when changing zones", ref AutoLoadNavmesh))
+        DrawLanguageSelector();
+        ImGui.Separator();
+
+        if (ImGui.Checkbox($"{Loc.T("config.auto_load")}###auto_load", ref AutoLoadNavmesh))
             NotifyModified();
-        if (ImGui.Checkbox("Enable DTR bar", ref EnableDTR))
+        if (ImGui.Checkbox($"{Loc.T("config.enable_dtr")}###enable_dtr", ref EnableDTR))
             NotifyModified();
-        if (ImGui.Checkbox("Show detailed query status in DTR", ref ShowQueryStatusInDTR))
+        if (ImGui.Checkbox($"{Loc.T("config.show_query_status_dtr")}###show_query_status_dtr", ref ShowQueryStatusInDTR))
             NotifyModified();
-        if (ImGui.Checkbox("Align camera to movement direction", ref AlignCameraToMovement))
+        if (ImGui.Checkbox($"{Loc.T("config.align_camera")}###align_camera", ref AlignCameraToMovement))
             NotifyModified();
         using (ImRaii.Disabled(!AlignCameraToMovement))
         {
             ImGui.SetNextItemWidth(200);
-            if (ImGui.SliderFloat("Camera height (degrees)", ref AlignCameraHeight, -75, 75))
+            if (ImGui.SliderFloat($"{Loc.T("config.align_camera_height")}###align_camera_height", ref AlignCameraHeight, -75, 75))
                 NotifyModified();
         }
-        if (ImGui.Checkbox("Show active waypoints", ref ShowWaypoints))
+        if (ImGui.Checkbox($"{Loc.T("config.show_waypoints")}###show_waypoints", ref ShowWaypoints))
             NotifyModified();
-        if (ImGui.Checkbox("Always visualize game collision", ref ForceShowGameCollision))
+        if (ImGui.Checkbox($"{Loc.T("config.force_show_collision")}###force_show_collision", ref ForceShowGameCollision))
             NotifyModified();
-        if (ImGui.Checkbox("Cancel current path on player movement input", ref CancelMoveOnUserInput))
+        if (ImGui.Checkbox($"{Loc.T("config.cancel_move_on_input")}###cancel_move_on_input", ref CancelMoveOnUserInput))
             NotifyModified();
-        if (ImGui.Checkbox("Stop pathing when stuck", ref StopOnStuck))
+        if (ImGui.Checkbox($"{Loc.T("config.stop_on_stuck")}###stop_on_stuck", ref StopOnStuck))
             NotifyModified();
 
         ImGui.SetNextItemWidth(200);
-        if (ImGui.SliderInt("Max cores used during mesh build", ref BuildMaxCores, -8, realMaxCores))
+        if (ImGui.SliderInt($"{Loc.T("config.build_max_cores")}###build_max_cores", ref BuildMaxCores, -8, realMaxCores))
             NotifyModified();
-        ImGuiComponents.HelpMarker("0 = use all available; positive number = use that many cores; negative number = leave that many cores idle");
+        ImGuiComponents.HelpMarker(Loc.T("config.build_max_cores.help"));
 
         if (StopOnStuck)
         {
-            if (ImGui.SliderFloat("Stuck tolerance (yalms/second)", ref StuckTolerance, 0.5f, 3f))
+            if (ImGui.SliderFloat($"{Loc.T("config.stuck_tolerance")}###stuck_tolerance", ref StuckTolerance, 0.5f, 3f))
                 NotifyModified();
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("The minimum distance the object must move each frame to avoid being considered stuck.");
+                ImGui.SetTooltip(Loc.T("config.stuck_tolerance.tooltip"));
 
-            if (ImGui.SliderInt("Stuck timeout (ms)", ref StuckTimeoutMs, 100, 10_000))
+            if (ImGui.SliderInt($"{Loc.T("config.stuck_timeout")}###stuck_timeout", ref StuckTimeoutMs, 100, 10_000))
                 NotifyModified();
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("How long you can remain under the stuck threshold before stopping.");
+                ImGui.SetTooltip(Loc.T("config.stuck_timeout.tooltip"));
 
-            if (ImGui.Checkbox("Retry pathing after stop", ref RetryOnStuck))
+            if (ImGui.Checkbox($"{Loc.T("config.retry_on_stuck")}###retry_on_stuck", ref RetryOnStuck))
                 NotifyModified();
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("If enabled, the agent will attempt to re-path after being considered stuck.");
+                ImGui.SetTooltip(Loc.T("config.retry_on_stuck.tooltip"));
         }
 
         ImGui.SetNextItemWidth(200);
-        if (ImGui.SliderFloat("Randomness Multiplier", ref RandomnessMultiplier, 0f, 1.0f, "%.2f"))
+        if (ImGui.SliderFloat($"{Loc.T("config.randomness_multiplier")}###randomness_multiplier", ref RandomnessMultiplier, 0f, 1.0f, "%.2f"))
             NotifyModified();
-        ImGuiComponents.HelpMarker("Controls random cost weighting during flying (voxel) pathfinding.");
+        ImGuiComponents.HelpMarker(Loc.T("config.randomness_multiplier.help"));
 
         ImGui.Separator();
-        if (ImGui.Checkbox("Enable periodic random replanning", ref EnableRandomReplan))
+        if (ImGui.Checkbox($"{Loc.T("config.enable_random_replan")}###enable_random_replan", ref EnableRandomReplan))
             NotifyModified();
-        ImGuiComponents.HelpMarker("Periodically recalculates the path to the same destination in the background and seamlessly swaps waypoints without stopping movement or interrupting Path.IsRunning.");
+        ImGuiComponents.HelpMarker(Loc.T("config.enable_random_replan.help"));
 
         if (EnableRandomReplan)
         {
             using (ImRaii.PushIndent())
             {
                 ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderInt("Replan min interval (ms)", ref ReplanMinMs, 500, 30_000))
+                if (ImGui.SliderInt($"{Loc.T("config.replan_min_ms")}###replan_min_ms", ref ReplanMinMs, 500, 30_000))
                 {
                     if (ReplanMaxMs < ReplanMinMs)
                         ReplanMaxMs = ReplanMinMs;
                     NotifyModified();
                 }
                 ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderInt("Replan max interval (ms)", ref ReplanMaxMs, 500, 30_000))
+                if (ImGui.SliderInt($"{Loc.T("config.replan_max_ms")}###replan_max_ms", ref ReplanMaxMs, 500, 30_000))
                 {
                     if (ReplanMinMs > ReplanMaxMs)
                         ReplanMinMs = ReplanMaxMs;
                     NotifyModified();
                 }
-                if (ImGui.Checkbox("Also replan manual Path.MoveTo routes", ref ReplanTakeOverManualPath))
+                if (ImGui.Checkbox($"{Loc.T("config.replan_take_over_manual")}###replan_take_over_manual", ref ReplanTakeOverManualPath))
                     NotifyModified();
-                ImGuiComponents.HelpMarker("By default only SimpleMove and /vnav routes are replanned. Enable this to also replan custom waypoint lists passed via Path.MoveTo.");
+                ImGuiComponents.HelpMarker(Loc.T("config.replan_take_over_manual.help"));
             }
         }
 
-        if (ImGui.Checkbox("Ground perturbation: polygon edge cost randomization (Scheme A)", ref EnableGroundCostNoise))
+        if (ImGui.Checkbox($"{Loc.T("config.enable_ground_cost_noise")}###enable_ground_cost_noise", ref EnableGroundCostNoise))
             NotifyModified();
-        ImGuiComponents.HelpMarker("Adds deterministic per-query random cost fluctuation to ground navmesh polygons so each pathfind/replan picks slightly varied corridors.");
+        ImGuiComponents.HelpMarker(Loc.T("config.enable_ground_cost_noise.help"));
 
         if (EnableGroundCostNoise)
         {
             using (ImRaii.PushIndent())
             {
                 ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderFloat("Polygon cost noise strength", ref GroundCostNoiseStrength, 0.05f, 3.0f, "%.2f"))
+                if (ImGui.SliderFloat($"{Loc.T("config.ground_cost_noise_strength")}###ground_cost_noise_strength", ref GroundCostNoiseStrength, 0.05f, 3.0f, "%.2f"))
                     NotifyModified();
             }
         }
 
-        if (ImGui.Checkbox("Ground perturbation: intermediate waypoint offset (Scheme B)", ref EnableGroundWaypointOffset))
+        if (ImGui.Checkbox($"{Loc.T("config.enable_ground_waypoint_offset")}###enable_ground_waypoint_offset", ref EnableGroundWaypointOffset))
             NotifyModified();
-        ImGuiComponents.HelpMarker("Samples a valid nearby navmesh relay point ahead on the current ground path before continuing to the exact destination.");
+        ImGuiComponents.HelpMarker(Loc.T("config.enable_ground_waypoint_offset.help"));
 
         if (EnableGroundWaypointOffset)
         {
             using (ImRaii.PushIndent())
             {
                 ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderFloat("Waypoint offset radius (yalms)", ref GroundWaypointOffsetRadius, 0.5f, 6.0f, "%.2f"))
+                if (ImGui.SliderFloat($"{Loc.T("config.ground_waypoint_offset_radius")}###ground_waypoint_offset_radius", ref GroundWaypointOffsetRadius, 0.5f, 6.0f, "%.2f"))
                     NotifyModified();
             }
         }
 
         ImGui.Separator();
-        if (ImGui.Checkbox("Use custom navmesh properties permanently", ref UseCustomNavmeshSettings))
+        if (ImGui.Checkbox($"{Loc.T("config.use_custom_navmesh")}###use_custom_navmesh", ref UseCustomNavmeshSettings))
             NotifyModified();
-        ImGuiComponents.HelpMarker("When enabled, all navmeshes are built using the custom properties below. Changing any property automatically invalidates outdated caches on next load or rebuild.");
+        ImGuiComponents.HelpMarker(Loc.T("config.use_custom_navmesh.help"));
 
         using (ImRaii.Disabled(!UseCustomNavmeshSettings))
         {
-            if (ImGui.Checkbox("Preserve per-territory customization overrides", ref PreserveTerritoryCustomizations))
+            if (ImGui.Checkbox($"{Loc.T("config.preserve_territory_customizations")}###preserve_territory_customizations", ref PreserveTerritoryCustomizations))
                 NotifyModified();
-            ImGuiComponents.HelpMarker("Keep built-in per-territory fixes (e.g., Limsa Upper Decks AgentRadius, Praetorium/Sirensong Sea LedgeSpans) as delta overrides on top of your custom properties.");
+            ImGuiComponents.HelpMarker(Loc.T("config.preserve_territory_customizations.help"));
         }
 
-        if (ImGui.Button("Restore default properties"))
+        if (ImGui.Button($"{Loc.T("config.restore_defaults")}###restore_defaults"))
             ResetCustomNavmeshSettings();
 
         if (manager != null)
@@ -190,17 +195,17 @@ public class Config
             using (ImRaii.Disabled(busy))
             {
                 ImGui.SameLine();
-                if (ImGui.Button("Rebuild current zone"))
+                if (ImGui.Button($"{Loc.T("config.rebuild_current")}###rebuild_current"))
                     manager.Reload(false);
                 ImGui.SameLine();
-                if (ImGui.Button("Clear all cache & rebuild current"))
+                if (ImGui.Button($"{Loc.T("config.clear_cache_rebuild")}###clear_cache_rebuild"))
                     manager.ClearAllCacheAndRebuild();
             }
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip("Deletes all .navmesh files in meshcache/ and immediately rebuilds the current zone. Other zones will automatically rebuild with your settings when entered.");
+                ImGui.SetTooltip(Loc.T("config.clear_cache_rebuild.tooltip"));
         }
 
-        if (ImGui.CollapsingHeader("Custom Navmesh Properties"))
+        if (ImGui.CollapsingHeader($"{Loc.T("config.custom_props_header")}###custom_navmesh_props"))
         {
             CustomNavmeshSettings ??= new NavmeshSettings();
             if (CustomNavmeshSettings.NumTiles is not { Length: 3 })
@@ -214,6 +219,39 @@ public class Config
             }
         }
     }
+
+    private void DrawLanguageSelector()
+    {
+        Language = Loc.NormalizeConfigLanguage(Language);
+        ImGui.SetNextItemWidth(220);
+        using (var combo = ImRaii.Combo($"{Loc.T("config.language")}###language", GetLanguageLabel(Language)))
+        {
+            if (combo)
+            {
+                foreach (var value in Loc.SupportedConfigValues)
+                {
+                    var selected = value == Language;
+                    if (ImGui.Selectable($"{GetLanguageLabel(value)}###lang_{value}", selected))
+                    {
+                        Language = value;
+                        Loc.Apply(Language, Service.PluginInterface.UiLanguage);
+                        NotifyModified();
+                    }
+                    if (selected)
+                        ImGui.SetItemDefaultFocus();
+                }
+            }
+        }
+        ImGuiComponents.HelpMarker(Loc.T("config.language.help"));
+    }
+
+    private static string GetLanguageLabel(string value) => value switch
+    {
+        Loc.En => Loc.T("config.language.en"),
+        Loc.ZhHans => Loc.T("config.language.zh_hans"),
+        Loc.ZhHant => Loc.T("config.language.zh_hant"),
+        _ => Loc.T("config.language.auto"),
+    };
 
     public void Save(FileInfo file)
     {
@@ -258,6 +296,7 @@ public class Config
             }
             CustomNavmeshSettings ??= new NavmeshSettings();
             CustomNavmeshSettings.Sanitize();
+            Language = Loc.NormalizeConfigLanguage(Language);
             SanitizeRandomizationSettings();
         }
         catch (Exception e)

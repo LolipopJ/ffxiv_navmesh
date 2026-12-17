@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Navmesh.Localization;
 using Dalamud.Game.ClientState.Conditions;
 using DotRecast.Detour;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
@@ -127,7 +128,8 @@ public sealed class NavmeshManager : IDisposable
 		{
 			var deleted = await Task.Run(DeleteAllCacheFiles);
 			LogInfo($"Cleared {deleted} cached navmesh file(s)");
-			Service.ChatGui.Print($"[{Service.PluginInterface.Manifest.Name}] Cleared {deleted} cached navmesh file(s).{(CurrentKey.Length > 0 ? " Rebuilding current zone..." : "")}");
+			var clearMsg = CurrentKey.Length > 0 ? Loc.Format("chat.cleared_cache_rebuilding", deleted) : Loc.Format("chat.cleared_cache", deleted);
+			Service.ChatGui.Print($"[{Service.PluginInterface.Manifest.Name}] {clearMsg}");
 		}, default);
 		return Reload(false);
 	}

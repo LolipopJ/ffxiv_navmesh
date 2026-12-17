@@ -3,6 +3,7 @@ using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Navmesh.Localization;
 using Navmesh.Movement;
 using System;
 using System.IO;
@@ -36,6 +37,9 @@ public sealed class Plugin : IDalamudPlugin
         dalamud.Create<Service>();
         Service.Config.Load(dalamud.ConfigFile);
         Service.Config.Modified += () => Service.Config.Save(dalamud.ConfigFile);
+        Loc.Apply(Service.Config.Language, dalamud.UiLanguage);
+        dalamud.LanguageChanged += OnDalamudLanguageChanged;
+        Loc.LanguageChanged += OnLocLanguageChanged;
 
         _navmeshManager = new(new($"{dalamud.ConfigDirectory.FullName}/meshcache"));
         _followPath = new(dalamud, _navmeshManager);
@@ -50,33 +54,7 @@ public sealed class Plugin : IDalamudPlugin
         dalamud.UiBuilder.Draw += Draw;
         dalamud.UiBuilder.OpenConfigUi += () => _wndMain.IsOpen = true;
 
-        var cmd = new CommandInfo(OnCommand)
-        {
-            HelpMessage = """
-            Opens the debug menu.
-            /vnav moveto <X> <Y> <Z> → move to raw coordinates
-            /vnav movedir <X> <Y> <Z> → move this many units over (relative to player facing)
-            /vnav movetarget → move to target's position
-            /vnav moveflag → move to flag position
-            /vnav flyto <X> <Y> <Z> → fly to raw coordinates
-            /vnav flydir <X> <Y> <Z> → fly this many units over (relative to player facing)
-            /vnav flytarget → fly to target's position
-            /vnav flyflag → fly to flag position
-            /vnav stop → stop all movement
-            /vnav reload → reload current territory's navmesh from cache
-            /vnav rebuild → rebuild current territory's navmesh from scratch
-            /vnav rebuildall → clear all cached navmeshes and rebuild current territory
-            /vnav aligncamera → toggle aligning camera to movement direction
-            /vnav aligncamera true|yes|enable → enable aligning camera to movement direction
-            /vnav aligncamera false|no|disable → disable aligning camera to movement direction
-            /vnav dtr → toggle dtr status
-            /vnav collider → toggle collision debug visualization
-            """,
-
-            ShowInHelp = true,
-        };
-        Service.CommandManager.AddHandler("/vnav", cmd);
-        Service.CommandManager.AddHandler("/vnavmesh", new CommandInfo(OnCommand) { HelpMessage = cmd.HelpMessage, ShowInHelp = false }); // legacy
+        RegisterCommands();
 
         Service.Framework.Update += OnUpdate;
     }
@@ -84,6 +62,9 @@ public sealed class Plugin : IDalamudPlugin
     public void Dispose()
     {
         Service.Framework.Update -= OnUpdate;
+
+        Loc.LanguageChanged -= OnLocLanguageChanged;
+        Service.PluginInterface.LanguageChanged -= OnDalamudLanguageChanged;
 
         Service.CommandManager.RemoveHandler("/vnav");
         Service.CommandManager.RemoveHandler("/vnavmesh");
@@ -96,6 +77,35 @@ public sealed class Plugin : IDalamudPlugin
         _asyncMove.Dispose();
         _followPath.Dispose();
         _navmeshManager.Dispose();
+    }
+
+    private void RegisterCommands()
+    {
+        Service.CommandManager.RemoveHandler("/vnav");
+        Service.CommandManager.RemoveHandler("/vnavmesh");
+
+        var helpMessage = Loc.T("cmd.help");
+        Service.CommandManager.AddHandler("/vnav", new CommandInfo(OnCommand)
+        {
+            HelpMessage = helpMessage,
+            ShowInHelp = true,
+        });
+        Service.CommandManager.AddHandler("/vnavmesh", new CommandInfo(OnCommand)
+        {
+            HelpMessage = helpMessage,
+            ShowInHelp = false,
+        }); // legacy
+    }
+
+    private void OnDalamudLanguageChanged(string langCode)
+    {
+        if (Service.Config.Language == Loc.Auto)
+            Loc.Apply(Service.Config.Language, langCode);
+    }
+
+    private void OnLocLanguageChanged()
+    {
+        RegisterCommands();
     }
 
     public static void DuoLog(Exception ex)
