@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Navmesh.Localization;
 using Dalamud.Interface.Utility.Raii;
 using DotRecast.Core;
 using DotRecast.Core.Numerics;
@@ -198,31 +199,32 @@ class DebugNavmeshCustom : IDisposable
 
 	public void Draw()
 	{
-		using (var nsettings = _tree.Node("Navmesh properties"))
+		using (var nsettings = _tree.Node($"{Loc.T("debug.custom.navmesh_props")}###custom_props"))
 		{
 			if (nsettings.Opened)
 			{
-				ImGui.Checkbox("Support flying", ref _settings.Flyable);
-				ImGui.Checkbox("Load existing territory customization", ref _settings.LoadExisting);
+				ImGui.Checkbox($"{Loc.T("debug.custom.support_flying")}###custom_flyable", ref _settings.Flyable);
+				ImGui.Checkbox($"{Loc.T("debug.custom.load_existing")}###custom_load_existing", ref _settings.LoadExisting);
 				_settings.Settings.Draw();
 			}
 		}
 
 		using (var d = ImRaii.Disabled(_navmesh.CurrentState == AsyncBuilder.State.InProgress))
 		{
-			if (ImGui.Button("Rebuild navmesh"))
+			if (ImGui.Button($"{Loc.T("debug.custom.rebuild_navmesh")}###custom_rebuild"))
 			{
 				Clear();
 				_navmesh.Rebuild(_settings, true);
 			}
 			ImGui.SameLine();
-			if (ImGui.Button("Rebuild scene extract only"))
+			if (ImGui.Button($"{Loc.T("debug.custom.rebuild_extract_only")}###custom_rebuild_extract"))
 			{
 				Clear();
 				_navmesh.Rebuild(_settings, false);
 			}
 			ImGui.SameLine();
-			ImGui.TextUnformatted($"State: {_navmesh.CurrentState}");
+			var stateText = _navmesh.CurrentState switch { AsyncBuilder.State.Ready => Loc.T("debug.custom.state.ready"), AsyncBuilder.State.InProgress => Loc.T("debug.custom.state.in_progress"), _ => Loc.T("debug.custom.state.not_ready") };
+			ImGui.TextUnformatted(Loc.Format("debug.custom.state", stateText));
 		}
 
 		if (_navmesh.CurrentState != AsyncBuilder.State.Ready)
@@ -231,7 +233,7 @@ class DebugNavmeshCustom : IDisposable
 		ImGui.InputFloat("X", ref _dest.X);
 		ImGui.InputFloat("Y", ref _dest.Y);
 		ImGui.InputFloat("Z", ref _dest.Z);
-		if (ImGui.Button("Pathfind"))
+		if (ImGui.Button($"{Loc.T("debug.custom.pathfind")}###custom_pathfind"))
 		{
 			var player = Service.ObjectTable.LocalPlayer;
 			var playerPos = player?.Position ?? default;

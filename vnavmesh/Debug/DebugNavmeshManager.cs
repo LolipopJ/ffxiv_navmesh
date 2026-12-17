@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Navmesh.Localization;
 using Navmesh.Movement;
 using Navmesh.NavVolume;
 using System;
@@ -49,54 +50,54 @@ class DebugNavmeshManager : IDisposable
 		else
 		{
 			ImGui.SetNextItemWidth(100);
-			if (ImGui.Button("Reload"))
+			if (ImGui.Button($"{Loc.T("debug.manager.reload")}###mgr_reload"))
 				_manager.Reload(true);
 			ImGui.SameLine();
-			if (ImGui.Button("Rebuild"))
+			if (ImGui.Button($"{Loc.T("debug.manager.rebuild")}###mgr_rebuild"))
 				_manager.Reload(false);
 		}
 		ImGui.SameLine();
 		ImGui.TextUnformatted(_manager.CurrentKey);
-		ImGui.TextUnformatted($"Num pathfinding tasks: {(_manager.PathfindInProgress ? 1 : 0)} in progress, {_manager.NumQueuedPathfindRequests} queued");
+		ImGui.TextUnformatted(Loc.Format("debug.manager.tasks", _manager.PathfindInProgress ? 1 : 0, _manager.NumQueuedPathfindRequests));
 
 		if (_manager.Navmesh == null || _manager.Query == null)
 			return;
 
 		var player = Service.ObjectTable.LocalPlayer;
 		var playerPos = player?.Position ?? default;
-		ImGui.TextUnformatted($"Player pos: {playerPos}");
-		if (ImGui.Button("Set target to current pos"))
+		ImGui.TextUnformatted(Loc.Format("debug.manager.player_pos", playerPos));
+		if (ImGui.Button($"{Loc.T("debug.manager.set_target_current")}###mgr_target_cur"))
 			_target = player?.Position ?? default;
 		ImGui.SameLine();
-		if (ImGui.Button("Set target to target pos"))
+		if (ImGui.Button($"{Loc.T("debug.manager.set_target_target")}###mgr_target_tgt"))
 			_target = player?.TargetObject?.Position ?? default;
 		ImGui.SameLine();
-		if (ImGui.Button("Set target to flag position"))
+		if (ImGui.Button($"{Loc.T("debug.manager.set_target_flag")}###mgr_target_flag"))
 			_target = MapUtils.FlagToPoint(_manager.Query) ?? default;
 		ImGui.SameLine();
-		ImGui.TextUnformatted($"Current target: {_target}");
+		ImGui.TextUnformatted(Loc.Format("debug.manager.current_target", _target));
 
-		if (ImGui.Button("Export bitmap"))
+		if (ImGui.Button($"{Loc.T("debug.manager.export_bitmap")}###mgr_export_bmp"))
 			ExportBitmap(_manager.Navmesh, _manager.Query, playerPos);
 
 		if (player != null)
 		{
 			ImGui.SameLine();
-			if (ImGui.Button("Record seed point"))
+			if (ImGui.Button($"{Loc.T("debug.manager.record_seed")}###mgr_record_seed"))
 				FloodFill.Get()?.AddPoint(Service.ClientState.TerritoryType, playerPos);
 
 			ImGui.SameLine();
-			if (ImGui.Button("Dump all polygons connected to player (to clipboard)"))
+			if (ImGui.Button($"{Loc.T("debug.manager.dump_polygons")}###mgr_dump_polys"))
 				_manager.Envelope(playerPos);
 		}
 
-		ImGui.Checkbox("Allow movement", ref _path.MovementAllowed);
-		ImGui.Checkbox("Use raycasts", ref _manager.UseRaycasts);
-		ImGui.Checkbox("Use string pulling", ref _manager.UseStringPulling);
-		if (ImGui.Button("Pathfind to target using navmesh"))
+		ImGui.Checkbox($"{Loc.T("debug.manager.allow_movement")}###mgr_allow_move", ref _path.MovementAllowed);
+		ImGui.Checkbox($"{Loc.T("debug.manager.use_raycasts")}###mgr_use_raycasts", ref _manager.UseRaycasts);
+		ImGui.Checkbox($"{Loc.T("debug.manager.use_string_pulling")}###mgr_string_pull", ref _manager.UseStringPulling);
+		if (ImGui.Button($"{Loc.T("debug.manager.pathfind_navmesh")}###mgr_pf_mesh"))
 			_asyncMove.MoveTo(_target, false);
 		ImGui.SameLine();
-		if (ImGui.Button("Pathfind to target using volume"))
+		if (ImGui.Button($"{Loc.T("debug.manager.pathfind_volume")}###mgr_pf_vol"))
 			_asyncMove.MoveTo(_target, true);
 
 		DrawPosition("Player", playerPos);

@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Navmesh.Localization;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using Navmesh.Render;
@@ -132,9 +133,9 @@ public class DebugExtractedCollision : IDisposable
         if (!nr.Opened)
             return;
 
-        ImGui.InputText("Filter", ref _meshFilter);
+        ImGui.InputText($"{Loc.T("debug.extracted.filter")}###ext_filter", ref _meshFilter);
 
-        if (ImGui.Button("Export to DotRecast obj file"))
+        if (ImGui.Button($"{Loc.T("debug.extracted.export_obj")}###ext_export_obj"))
             ExportMesh();
 
         int meshIndex = 0;

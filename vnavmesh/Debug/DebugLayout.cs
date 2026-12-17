@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Navmesh.Localization;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine.Group;
@@ -624,11 +625,11 @@ public unsafe class DebugLayout : IDisposable
 
 		FillInstancesFromGame(layout);
 
-		ImGui.Checkbox("Group by layer group", ref _groupByLayerGroup);
-		ImGui.Checkbox("Group by layer", ref _groupByLayer);
-		ImGui.Checkbox("Group by instance type", ref _groupByInstanceType);
-		ImGui.Checkbox("Group by material", ref _groupByMaterial);
-		ImGui.InputText("Filter by ID", ref _filterById, 255);
+		ImGui.Checkbox($"{Loc.T("debug.layout.group_layer_group")}###layout_grp_lg", ref _groupByLayerGroup);
+		ImGui.Checkbox($"{Loc.T("debug.layout.group_layer")}###layout_grp_l", ref _groupByLayer);
+		ImGui.Checkbox($"{Loc.T("debug.layout.group_instance_type")}###layout_grp_inst", ref _groupByInstanceType);
+		ImGui.Checkbox($"{Loc.T("debug.layout.group_material")}###layout_grp_mat", ref _groupByMaterial);
+		ImGui.InputText($"{Loc.T("debug.layout.filter_id")}###layout_filter_id", ref _filterById, 255);
 		DrawInstancesByLayerGroup(_insts.Values);
 	}
 

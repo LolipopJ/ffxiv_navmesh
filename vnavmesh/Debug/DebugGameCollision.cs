@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Navmesh.Localization;
 using Dalamud.Hooking;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
@@ -74,14 +75,14 @@ public unsafe class DebugGameCollision : IDisposable
 		if (_raycastHook != null)
 		{
 			bool hook = _raycastHook.IsEnabled;
-			if (ImGui.Checkbox("Log raycasts", ref hook))
+			if (ImGui.Checkbox($"{Loc.T("debug.collision.log_raycasts")}###coll_log_raycasts", ref hook))
 				if (hook)
 					_raycastHook.Enable();
 				else
 					_raycastHook.Disable();
 		}
 
-		if (_savedHit != null && ImGui.Button("Reset remembered raycast hit"))
+		if (_savedHit != null && ImGui.Button($"{Loc.T("debug.collision.reset_raycast_hit")}###coll_reset_hit"))
 			_savedHit = null;
 
 		var module = Framework.Instance()->BGCollisionModule;
@@ -182,10 +183,10 @@ public unsafe class DebugGameCollision : IDisposable
 		if (!n.Opened)
 			return;
 
-		ImGui.Checkbox("Show objects with zero layer", ref _showZeroLayer);
+		ImGui.Checkbox($"{Loc.T("debug.collision.show_zero_layer")}###coll_zero_layer", ref _showZeroLayer);
 		{
 			var shownLayers = _availableLayers & _shownLayers;
-			using var layers = ImRaii.Combo("Shown layers", shownLayers == _availableLayers ? "All" : shownLayers.None() ? "None" : string.Join(", ", shownLayers.SetBits()));
+			using var layers = ImRaii.Combo($"{Loc.T("debug.collision.shown_layers")}###coll_shown_layers", shownLayers == _availableLayers ? Loc.T("debug.collision.all") : shownLayers.None() ? Loc.T("debug.collision.none") : string.Join(", ", shownLayers.SetBits()));
 			if (layers)
 			{
 				foreach (var i in _availableLayers.SetBits())
@@ -199,7 +200,7 @@ public unsafe class DebugGameCollision : IDisposable
 
 		{
 			var matMask = _materialMask & _availableMaterials;
-			using var materials = ImRaii.Combo("Material mask", matMask.None() ? "None" : matMask.Raw.ToString("X"));
+			using var materials = ImRaii.Combo($"{Loc.T("debug.collision.material_mask")}###coll_mat_mask", matMask.None() ? Loc.T("debug.collision.none") : matMask.Raw.ToString("X"));
 			if (materials)
 			{
 				foreach (var i in _availableMaterials.SetBits())
@@ -213,7 +214,7 @@ public unsafe class DebugGameCollision : IDisposable
 
 		{
 			var matId = _materialId & _availableMaterials;
-			using var materials = ImRaii.Combo("Material id", matId.None() ? "None" : matId.Raw.ToString("X"));
+			using var materials = ImRaii.Combo($"{Loc.T("debug.collision.material_id")}###coll_mat_id", matId.None() ? Loc.T("debug.collision.none") : matId.Raw.ToString("X"));
 			if (materials)
 			{
 				foreach (var i in _availableMaterials.SetBits())
@@ -226,11 +227,11 @@ public unsafe class DebugGameCollision : IDisposable
 		}
 
 		{
-			using var flags = ImRaii.Combo("Flag filter", _showOnlyFlagRaycast ? _showOnlyFlagVisit ? "Only when both flags are set" : "Only if raycast flag is set" : _showOnlyFlagVisit ? "Only if global visit flag is set" : "Show everything");
+			using var flags = ImRaii.Combo($"{Loc.T("debug.collision.flag_filter")}###coll_flag_filter", _showOnlyFlagRaycast ? _showOnlyFlagVisit ? Loc.T("debug.collision.flag_both") : Loc.T("debug.collision.flag_raycast") : _showOnlyFlagVisit ? Loc.T("debug.collision.flag_visit") : Loc.T("debug.collision.flag_all"));
 			if (flags)
 			{
-				ImGui.Checkbox("Hide objects without raycast flag (0x1)", ref _showOnlyFlagRaycast);
-				ImGui.Checkbox("Hide objects without global viist flag (0x2)", ref _showOnlyFlagVisit);
+				ImGui.Checkbox($"{Loc.T("debug.collision.hide_no_raycast")}###coll_hide_raycast", ref _showOnlyFlagRaycast);
+				ImGui.Checkbox($"{Loc.T("debug.collision.hide_no_visit")}###coll_hide_visit", ref _showOnlyFlagVisit);
 			}
 		}
 	}
@@ -465,7 +466,7 @@ public unsafe class DebugGameCollision : IDisposable
 	private void DrawColliderMesh(ColliderMesh* coll)
 	{
 		DrawResource(coll->Resource);
-		if (ImGui.Button("Copy translation to clipboard"))
+		if (ImGui.Button($"{Loc.T("debug.collision.copy_translation")}###coll_copy_trans"))
 		{
 			var t = coll->Translation;
 			var r = coll->Rotation;
