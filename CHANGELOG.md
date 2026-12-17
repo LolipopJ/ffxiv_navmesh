@@ -17,13 +17,13 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Clarify that Navmesh Custom edits are one-off debug overrides, add buttons to import from or save to Config's custom navmesh settings, and add a help marker explaining that `Load existing territory customization` only applies code hooks.
 - Keep the base mesh status (`Ready` / build percentage) visible in DTR when detailed query status is disabled, appending concise `Pathfinding` and `Moving` suffixes instead of replacing the entire status.
 - Rename the `Randomness Multiplier` setting label to `Flying randomness multiplier` to clarify that it applies only to flying (voxel) pathfinding.
+- Move the `ForceShowGameCollision` toggle from the Config tab into the Collision debug tab and scope collision visualization to that tab only.
 
 ### Fixed
 
 - Prevent custom extract-only rebuilds from overwriting the runtime navmesh, marshal optional runtime mesh replacement onto the main thread, and cancel custom builds asynchronously without blocking the UI thread.
 - Align the default `StuckTolerance` (`0.5f`) with its slider range, guard `FollowPath` stuck speed calculations against zero/negative frame deltas using `TotalSeconds`, and clarify the tooltip as a per-second speed threshold.
 - Replace the hardcoded `D:\navmesh.bmp` export path in the Navmesh Manager debug tab with an editable path defaulting to the plugin config directory, with directory creation and chat/log feedback.
-- Render `ForceShowGameCollision` from `MainWindow.EndFrame()` so game collision stays visible even when the main window is closed or on another tab.
 - Enforce min/max clamping, step increments, and sanitization in `NavmeshSettings.Draw()`, raise `EdgeJumpMaxDrop` upper bound to `1000`, and switch `NumTiles` inputs to power-of-2 dropdowns (`1`–`32`).
 - Cache and render 3D debug preview lines (with waypoint count) for the `Pathfind` test button in the Navmesh Custom tab.
 - Disable the `Restore default properties` button and `Custom Navmesh Properties` section in Config when custom navmesh settings are turned off.

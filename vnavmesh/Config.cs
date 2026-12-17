@@ -82,8 +82,6 @@ public class Config
         }
         if (ImGui.Checkbox($"{Loc.T("config.show_waypoints")}###show_waypoints", ref ShowWaypoints))
             NotifyModified();
-        if (ImGui.Checkbox($"{Loc.T("config.force_show_collision")}###force_show_collision", ref ForceShowGameCollision))
-            NotifyModified();
         if (ImGui.Checkbox($"{Loc.T("config.cancel_move_on_input")}###cancel_move_on_input", ref CancelMoveOnUserInput))
             NotifyModified();
         if (ImGui.Checkbox($"{Loc.T("config.stop_on_stuck")}###stop_on_stuck", ref StopOnStuck))
