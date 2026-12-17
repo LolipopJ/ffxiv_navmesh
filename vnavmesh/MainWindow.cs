@@ -8,6 +8,7 @@ namespace Navmesh;
 
 public class MainWindow : Window, IDisposable
 {
+	private NavmeshManager _manager;
 	private FollowPath _path;
 	private DebugDrawer _dd = new();
 	private DebugGameCollision _debugGameColl;
@@ -18,6 +19,7 @@ public class MainWindow : Window, IDisposable
 
 	public MainWindow(NavmeshManager manager, FollowPath path, AsyncMoveRequest move, DTRProvider dtr, string configDir) : base("Navmesh")
 	{
+		_manager = manager;
 		_path = path;
 		_configDirectory = configDir;
 		_debugGameColl = new(_dd);
@@ -70,7 +72,7 @@ public class MainWindow : Window, IDisposable
 			{
 				using (var tab = ImRaii.TabItem("Config"))
 					if (tab)
-						Service.Config.Draw();
+						Service.Config.Draw(_manager);
 				using (var tab = ImRaii.TabItem("Layout"))
 					if (tab)
 						_debugLayout.Draw();

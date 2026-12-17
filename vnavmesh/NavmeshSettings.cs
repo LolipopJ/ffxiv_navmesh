@@ -2,7 +2,10 @@
 using Dalamud.Interface.Components;
 using Dalamud.Interface.Utility.Raii;
 using DotRecast.Recast;
+using Newtonsoft.Json;
 using System;
+using System.Numerics;
+using System.Reflection;
 
 namespace Navmesh;
 
@@ -50,6 +53,97 @@ public class NavmeshSettings
     // current values mean 128x128x128 L1 tiles -> 16x16x16 L2 tiles -> 2x2x2 voxels
     public int[] NumTiles = [16, 8, 8];
 
+
+    public static readonly NavmeshSettings Default = new();
+    private static readonly FieldInfo[] _instanceFields = typeof(NavmeshSettings).GetFields(BindingFlags.Public | BindingFlags.Instance);
+
+    public NavmeshSettings Clone()
+    {
+        var copy = (NavmeshSettings)MemberwiseClone();
+        copy.NumTiles = NumTiles is { Length: 3 } ? [.. NumTiles] : [.. Default.NumTiles];
+        copy.Sanitize();
+        return copy;
+    }
+
+    public void Sanitize()
+    {
+        if (CellSize <= 0f || !float.IsFinite(CellSize))
+            CellSize = Default.CellSize;
+        if (CellHeight <= 0f || !float.IsFinite(CellHeight))
+            CellHeight = Default.CellHeight;
+        if (PolyMaxVerts < 3)
+            PolyMaxVerts = Default.PolyMaxVerts;
+        if (NumTiles is not { Length: 3 })
+            NumTiles = [.. Default.NumTiles];
+        for (int i = 0; i < 3; ++i)
+        {
+            if (NumTiles[i] is < 1 or > 32 || !BitOperations.IsPow2(NumTiles[i]))
+                NumTiles[i] = Default.NumTiles[i];
+        }
+    }
+
+    public bool EqualsSettings(NavmeshSettings other) =>
+        ReferenceEquals(this, other) || ToCanonicalJson() == other.ToCanonicalJson();
+
+    public NavmeshSettings WithTerritoryOverrides(NavmeshSettings territorySettings)
+    {
+        var result = Clone();
+        if (territorySettings.EqualsSettings(Default))
+            return result;
+
+        foreach (var field in _instanceFields)
+        {
+            var baseVal = field.GetValue(Default);
+            var terrVal = field.GetValue(territorySettings);
+            if (field.FieldType == typeof(Filter))
+            {
+                var b = (Filter)baseVal!;
+                var t = (Filter)terrVal!;
+                if (t != b)
+                {
+                    var cur = (Filter)field.GetValue(result)!;
+                    field.SetValue(result, (cur | (t & ~b)) & ~(b & ~t));
+                }
+            }
+            else if (field.FieldType == typeof(int[]) && baseVal is int[] bArr && terrVal is int[] tArr && field.GetValue(result) is int[] rArr)
+            {
+                for (int i = 0; i < Math.Min(rArr.Length, Math.Min(bArr.Length, tArr.Length)); ++i)
+                    if (tArr[i] != bArr[i])
+                        rArr[i] = tArr[i];
+            }
+            else if (!Equals(terrVal, baseVal))
+            {
+                field.SetValue(result, terrVal);
+            }
+        }
+        result.Sanitize();
+        return result;
+    }
+
+    public uint ComputeHash()
+    {
+        uint hash = 2166136261u;
+        foreach (char c in ToCanonicalJson())
+            hash = unchecked((hash ^ c) * 16777619u);
+        return hash;
+    }
+
+    public static int ComputeEffectiveVersion(NavmeshCustomization customization, NavmeshSettings effectiveSettings)
+    {
+        if (effectiveSettings.EqualsSettings(customization.Settings))
+            return customization.Version;
+
+        unchecked
+        {
+            uint hash = 2166136261u;
+            hash = (hash ^ (uint)customization.Version) * 16777619u;
+            hash = (hash ^ effectiveSettings.ComputeHash()) * 16777619u;
+            int combined = (int)hash;
+            return combined == customization.Version ? combined ^ unchecked((int)0x5A5A5A5A) : combined;
+        }
+    }
+
+    private string ToCanonicalJson() => JsonConvert.SerializeObject(this, Formatting.None);
 
     public void Draw()
     {

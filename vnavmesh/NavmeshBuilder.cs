@@ -41,9 +41,10 @@ public class NavmeshBuilder
     private int _voxelizerNumY = 1;
     private int _voxelizerNumZ = 1;
 
-    public NavmeshBuilder(SceneDefinition scene, NavmeshCustomization customization)
+    public NavmeshBuilder(SceneDefinition scene, NavmeshCustomization customization, NavmeshSettings? settingsOverride = null, int? customizationVersionOverride = null)
     {
-        Settings = customization.Settings;
+        Settings = (settingsOverride ?? customization.Settings).Clone();
+        var navmeshVersion = customizationVersionOverride ?? customization.Version;
         var flyable = customization.IsFlyingSupported(scene);
         this.customization = customization;
 
@@ -54,7 +55,7 @@ public class NavmeshBuilder
         BoundsMin = new(-1024);
         BoundsMax = new(1024);
         NumTilesX = NumTilesZ = Settings.NumTiles[0];
-        Service.Log.Debug($"starting building {NumTilesX}x{NumTilesZ} navmesh, customization = {customization.GetType()} v{customization.Version}");
+        Service.Log.Debug($"starting building {NumTilesX}x{NumTilesZ} navmesh, customization = {customization.GetType()} v{customization.Version} (cache v{navmeshVersion})");
 
         // create empty navmesh
         var navmeshParams = new DtNavMeshParams();
@@ -66,7 +67,7 @@ public class NavmeshBuilder
 
         var navmesh = new DtNavMesh(navmeshParams, Settings.PolyMaxVerts);
         var volume = flyable ? new VoxelMap(BoundsMin, BoundsMax, Settings.NumTiles) : null;
-        Navmesh = new(customization.Version, navmesh, volume);
+        Navmesh = new(navmeshVersion, navmesh, volume);
 
         // calculate derived parameters
         _walkableClimbVoxels = (int)MathF.Floor(Settings.AgentMaxClimb / Settings.CellHeight);

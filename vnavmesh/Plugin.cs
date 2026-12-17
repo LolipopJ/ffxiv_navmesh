@@ -65,6 +65,7 @@ public sealed class Plugin : IDalamudPlugin
             /vnav stop → stop all movement
             /vnav reload → reload current territory's navmesh from cache
             /vnav rebuild → rebuild current territory's navmesh from scratch
+            /vnav rebuildall → clear all cached navmeshes and rebuild current territory
             /vnav aligncamera → toggle aligning camera to movement direction
             /vnav aligncamera true|yes|enable → enable aligning camera to movement direction
             /vnav aligncamera false|no|disable → disable aligning camera to movement direction
@@ -141,6 +142,9 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "rebuild":
                 _navmeshManager.Reload(false);
+                break;
+            case "rebuildall":
+                _navmeshManager.ClearAllCacheAndRebuild();
                 break;
             case "moveto":
                 MoveToCommand(args, false, false);

@@ -25,6 +25,9 @@ public class Config
     public bool RetryOnStuck = true;
     public float RandomnessMultiplier = 1f;
     public int BuildMaxCores = 1;
+    public bool UseCustomNavmeshSettings = false;
+    public bool PreserveTerritoryCustomizations = true;
+    public NavmeshSettings CustomNavmeshSettings = new();
 
     private static readonly int realMaxCores = Environment.ProcessorCount;
 
@@ -32,7 +35,23 @@ public class Config
 
     public void NotifyModified() => Modified?.Invoke();
 
-    public void Draw()
+    public NavmeshSettings GetEffectiveNavmeshSettings(NavmeshCustomization customization)
+    {
+        if (!UseCustomNavmeshSettings)
+            return customization.Settings;
+        var custom = CustomNavmeshSettings ?? new NavmeshSettings();
+        return PreserveTerritoryCustomizations
+            ? custom.WithTerritoryOverrides(customization.Settings)
+            : custom.Clone();
+    }
+
+    public void ResetCustomNavmeshSettings()
+    {
+        CustomNavmeshSettings = new NavmeshSettings();
+        NotifyModified();
+    }
+
+    public void Draw(NavmeshManager? manager = null)
     {
         if (ImGui.Checkbox("Automatically load/build navigation data when changing zones", ref AutoLoadNavmesh))
             NotifyModified();
@@ -83,6 +102,51 @@ public class Config
         ImGui.SetNextItemWidth(200);
         if (ImGui.SliderFloat("Randomness Multiplier", ref RandomnessMultiplier, 0f, 1.0f, "%.2f"))
             NotifyModified();
+
+        ImGui.Separator();
+        if (ImGui.Checkbox("Use custom navmesh properties permanently", ref UseCustomNavmeshSettings))
+            NotifyModified();
+        ImGuiComponents.HelpMarker("When enabled, all navmeshes are built using the custom properties below. Changing any property automatically invalidates outdated caches on next load or rebuild.");
+
+        using (ImRaii.Disabled(!UseCustomNavmeshSettings))
+        {
+            if (ImGui.Checkbox("Preserve per-territory customization overrides", ref PreserveTerritoryCustomizations))
+                NotifyModified();
+            ImGuiComponents.HelpMarker("Keep built-in per-territory fixes (e.g., Limsa Upper Decks AgentRadius, Praetorium/Sirensong Sea LedgeSpans) as delta overrides on top of your custom properties.");
+        }
+
+        if (ImGui.Button("Restore default properties"))
+            ResetCustomNavmeshSettings();
+
+        if (manager != null)
+        {
+            var busy = manager.LoadTaskProgress >= 0;
+            using (ImRaii.Disabled(busy))
+            {
+                ImGui.SameLine();
+                if (ImGui.Button("Rebuild current zone"))
+                    manager.Reload(false);
+                ImGui.SameLine();
+                if (ImGui.Button("Clear all cache & rebuild current"))
+                    manager.ClearAllCacheAndRebuild();
+            }
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip("Deletes all .navmesh files in meshcache/ and immediately rebuilds the current zone. Other zones will automatically rebuild with your settings when entered.");
+        }
+
+        if (ImGui.CollapsingHeader("Custom Navmesh Properties"))
+        {
+            CustomNavmeshSettings ??= new NavmeshSettings();
+            if (CustomNavmeshSettings.NumTiles is not { Length: 3 })
+                CustomNavmeshSettings.Sanitize();
+            using (ImRaii.PushIndent())
+            {
+                var before = CustomNavmeshSettings.ComputeHash();
+                CustomNavmeshSettings.Draw();
+                if (CustomNavmeshSettings.ComputeHash() != before)
+                    NotifyModified();
+            }
+        }
     }
 
     public void Save(FileInfo file)
@@ -126,6 +190,8 @@ public class Config
                     }
                 }
             }
+            CustomNavmeshSettings ??= new NavmeshSettings();
+            CustomNavmeshSettings.Sanitize();
         }
         catch (Exception e)
         {

@@ -120,6 +120,39 @@ public sealed class NavmeshManager : IDisposable
 		return true;
 	}
 
+	public bool ClearAllCacheAndRebuild()
+	{
+		ClearState();
+		ExecuteWhenIdle(async _ =>
+		{
+			var deleted = await Task.Run(DeleteAllCacheFiles);
+			LogInfo($"Cleared {deleted} cached navmesh file(s)");
+			Service.ChatGui.Print($"[{Service.PluginInterface.Manifest.Name}] Cleared {deleted} cached navmesh file(s).{(CurrentKey.Length > 0 ? " Rebuilding current zone..." : "")}");
+		}, default);
+		return Reload(false);
+	}
+
+	private int DeleteAllCacheFiles()
+	{
+		if (!_cacheDir.Exists)
+			return 0;
+
+		int deleted = 0;
+		foreach (var file in _cacheDir.EnumerateFiles("*.navmesh"))
+		{
+			try
+			{
+				file.Delete();
+				++deleted;
+			}
+			catch (Exception ex)
+			{
+				Service.Log.Error($"[NavmeshManager] Failed to delete cache file '{file.FullName}': {ex}");
+			}
+		}
+		return deleted;
+	}
+
 	internal void ReplaceMesh(Navmesh mesh)
 	{
 		Navmesh = mesh;
@@ -301,7 +334,9 @@ public sealed class NavmeshManager : IDisposable
 	{
 		Log($"Build task started: '{cacheKey}'");
 		var customization = NavmeshCustomizationRegistry.ForTerritory(scene.TerritoryID);
-		Log($"Customization for '{scene.TerritoryID}': {customization.GetType()}");
+		var effectiveSettings = Service.Config.GetEffectiveNavmeshSettings(customization);
+		var expectedVersion = NavmeshSettings.ComputeEffectiveVersion(customization, effectiveSettings);
+		Log($"Customization for '{scene.TerritoryID}': {customization.GetType()} (expectedVersion={expectedVersion}, custom={Service.Config.UseCustomNavmeshSettings})");
 
 		var layers = scene.FestivalLayers.ToList();
 
@@ -314,7 +349,7 @@ public sealed class NavmeshManager : IDisposable
 				Log($"Loading cache: {cache.FullName}");
 				using var stream = cache.OpenRead();
 				using var reader = new BinaryReader(stream);
-				var mesh = Navmesh.Deserialize(reader, customization.Version);
+				var mesh = Navmesh.Deserialize(reader, expectedVersion);
 				customization.CustomizeMesh(mesh, layers);
 				return mesh;
 			}
@@ -326,7 +361,7 @@ public sealed class NavmeshManager : IDisposable
 		cancel.ThrowIfCancellationRequested();
 
 		// cache doesn't exist or can't be used for whatever reason - build navmesh from scratch
-		var builder = new NavmeshBuilder(scene, customization);
+		var builder = new NavmeshBuilder(scene, customization, effectiveSettings, expectedVersion);
 		var deltaProgress = 0.99f / (builder.NumTilesX * builder.NumTilesZ);
 		builder.BuildTiles(() =>
 		{
