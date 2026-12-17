@@ -11,6 +11,12 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Add permanent custom navmesh property settings with optional per-territory overrides, automatic cache invalidation, and rebuild/clear-cache controls, including the `/vnav rebuildall` command.
 - Add periodic random replanning for active paths, plus optional ground path perturbation through polygon edge cost noise and intermediate waypoint offsets.
 
+### Changed
+
+- Consolidate `Reload`, `Rebuild`, `Clear cache & rebuild`, build progress, and active zone key into a unified action bar at the top of the main window, removing duplicate build buttons from the Config and Navmesh Manager tabs.
+- Clarify that Navmesh Custom edits are one-off debug overrides, add buttons to import from or save to Config's custom navmesh settings, and add a help marker explaining that `Load existing territory customization` only applies code hooks.
+- Keep the base mesh status (`Ready` / build percentage) visible in DTR when detailed query status is disabled, appending concise `Pathfinding` and `Moving` suffixes instead of replacing the entire status.
+
 ### Fixed
 
 - Prevent custom extract-only rebuilds from overwriting the runtime navmesh, marshal optional runtime mesh replacement onto the main thread, and cancel custom builds asynchronously without blocking the UI thread.

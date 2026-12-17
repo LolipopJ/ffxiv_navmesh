@@ -1,4 +1,5 @@
 ﻿using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Components;
 using Navmesh.Localization;
 using Dalamud.Interface.Utility.Raii;
 using DotRecast.Core;
@@ -217,12 +218,29 @@ class DebugNavmeshCustom : IDisposable
 
 	public void Draw()
 	{
+		using (ImRaii.PushColor(ImGuiCol.Text, ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]))
+			ImGui.TextWrapped(Loc.T("debug.custom.session_notice"));
+
+		if (ImGui.Button($"{Loc.T("debug.custom.import_from_config")}###custom_import_config"))
+		{
+			_settings.Settings = (Service.Config.CustomNavmeshSettings ?? new NavmeshSettings()).Clone();
+			_settings.Settings.Sanitize();
+		}
+		ImGui.SameLine();
+		if (ImGui.Button($"{Loc.T("debug.custom.save_to_config")}###custom_save_config"))
+		{
+			_settings.Settings.Sanitize();
+			Service.Config.CustomNavmeshSettings = _settings.Settings.Clone();
+			Service.Config.NotifyModified();
+		}
+
 		using (var nsettings = _tree.Node($"{Loc.T("debug.custom.navmesh_props")}###custom_props"))
 		{
 			if (nsettings.Opened)
 			{
 				ImGui.Checkbox($"{Loc.T("debug.custom.support_flying")}###custom_flyable", ref _settings.Flyable);
 				ImGui.Checkbox($"{Loc.T("debug.custom.load_existing")}###custom_load_existing", ref _settings.LoadExisting);
+				ImGuiComponents.HelpMarker(Loc.T("debug.custom.load_existing.help"));
 				_settings.Settings.Draw();
 			}
 		}

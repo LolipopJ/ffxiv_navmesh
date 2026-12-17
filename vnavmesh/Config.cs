@@ -61,7 +61,7 @@ public class Config
         NotifyModified();
     }
 
-    public void Draw(NavmeshManager? manager = null)
+    public void Draw()
     {
         DrawLanguageSelector();
         ImGui.Separator();
@@ -190,22 +190,6 @@ public class Config
         {
             if (ImGui.Button($"{Loc.T("config.restore_defaults")}###restore_defaults"))
                 ResetCustomNavmeshSettings();
-        }
-
-        if (manager != null)
-        {
-            var busy = manager.LoadTaskProgress >= 0;
-            using (ImRaii.Disabled(busy))
-            {
-                ImGui.SameLine();
-                if (ImGui.Button($"{Loc.T("config.rebuild_current")}###rebuild_current"))
-                    manager.Reload(false);
-                ImGui.SameLine();
-                if (ImGui.Button($"{Loc.T("config.clear_cache_rebuild")}###clear_cache_rebuild"))
-                    manager.ClearAllCacheAndRebuild();
-            }
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(Loc.T("config.clear_cache_rebuild.tooltip"));
         }
 
         if (ImGui.CollapsingHeader($"{Loc.T("config.custom_props_header")}###custom_navmesh_props"))

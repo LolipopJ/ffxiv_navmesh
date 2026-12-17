@@ -47,22 +47,6 @@ class DebugNavmeshManager : IDisposable
 
 	public void Draw()
 	{
-		var progress = _manager.LoadTaskProgress;
-		if (progress >= 0)
-		{
-			ImGui.ProgressBar(progress, new Vector2(200, 0));
-		}
-		else
-		{
-			ImGui.SetNextItemWidth(100);
-			if (ImGui.Button($"{Loc.T("debug.manager.reload")}###mgr_reload"))
-				_manager.Reload(true);
-			ImGui.SameLine();
-			if (ImGui.Button($"{Loc.T("debug.manager.rebuild")}###mgr_rebuild"))
-				_manager.Reload(false);
-		}
-		ImGui.SameLine();
-		ImGui.TextUnformatted(_manager.CurrentKey);
 		ImGui.TextUnformatted(Loc.Format("debug.manager.tasks", _manager.PathfindInProgress ? 1 : 0, _manager.NumQueuedPathfindRequests));
 
 		if (_manager.Navmesh == null || _manager.Query == null)

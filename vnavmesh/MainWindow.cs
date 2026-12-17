@@ -1,9 +1,11 @@
+using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Navmesh.Debug;
 using Navmesh.Localization;
 using Navmesh.Movement;
 using System;
+using System.Numerics;
 
 namespace Navmesh;
 
@@ -73,15 +75,43 @@ public class MainWindow : Window, IDisposable
 		_dd.EndFrame();
 	}
 
+	private void DrawZoneActionBar()
+	{
+		var progress = _manager.LoadTaskProgress;
+		if (progress >= 0)
+		{
+			ImGui.ProgressBar(progress, new Vector2(200, 0));
+		}
+		else
+		{
+			if (ImGui.Button($"{Loc.T("window.bar.reload")}###bar_reload"))
+				_manager.Reload(true);
+			ImGui.SameLine();
+			if (ImGui.Button($"{Loc.T("window.bar.rebuild")}###bar_rebuild"))
+				_manager.Reload(false);
+			ImGui.SameLine();
+			if (ImGui.Button($"{Loc.T("window.bar.clear_cache_rebuild")}###bar_clear_cache_rebuild"))
+				_manager.ClearAllCacheAndRebuild();
+			if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+				ImGui.SetTooltip(Loc.T("window.bar.clear_cache_rebuild.tooltip"));
+		}
+
+		ImGui.SameLine();
+		var zoneStatus = string.IsNullOrEmpty(_manager.CurrentKey) ? Loc.T("dtr.not_ready") : _manager.CurrentKey;
+		ImGui.TextUnformatted(zoneStatus);
+	}
+
 	public override void Draw()
 	{
+		DrawZoneActionBar();
+		ImGui.Separator();
 		using (var tabs = ImRaii.TabBar("Tabs"))
 		{
 			if (tabs)
 			{
 				using (var tab = ImRaii.TabItem($"{Loc.T("tab.config")}###tab_config"))
 					if (tab)
-						Service.Config.Draw(_manager);
+						Service.Config.Draw();
 				using (var tab = ImRaii.TabItem($"{Loc.T("tab.layout")}###tab_layout"))
 					if (tab)
 						_debugLayout.Draw();

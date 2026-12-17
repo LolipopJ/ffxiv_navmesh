@@ -49,25 +49,18 @@ public class DTRProvider : IDisposable
         var meshStatus = progressPct >= 0 ? $"{progressPct}%" : ready ? Loc.T("dtr.ready") : Loc.T("dtr.not_ready");
         var statusText = Loc.T("dtr.prefix") + meshStatus;
 
-        if (detailed)
+        if (detailed && (pathfindInProgress || numQueued > 0))
         {
-            if (pathfindInProgress || numQueued > 0)
-            {
-                var activeCount = pathfindInProgress ? 1 : 0;
-                statusText += Loc.Format("dtr.queries", activeCount);
-                if (numQueued > 0)
-                    statusText += Loc.Format("dtr.queued", numQueued);
-            }
+            var activeCount = pathfindInProgress ? 1 : 0;
+            statusText += Loc.Format("dtr.queries", activeCount);
+            if (numQueued > 0)
+                statusText += Loc.Format("dtr.queued", numQueued);
+        }
 
-            if (asyncMoveActive)
-                statusText += Loc.T("dtr.pathfinding");
-            if (isMoving)
-                statusText += Loc.T("dtr.moving");
-        }
-        else if (asyncMoveActive || isMoving)
-        {
-            statusText = Loc.T("dtr.simple_pathfinding");
-        }
+        if (asyncMoveActive)
+            statusText += Loc.T("dtr.pathfinding");
+        if (isMoving)
+            statusText += Loc.T("dtr.moving");
 
         _dtrBarEntry.Text = statusText;
     }
