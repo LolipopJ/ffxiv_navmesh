@@ -39,7 +39,7 @@ TODO                             Open design notes and planned optimizations
 
 ```sh
 dotnet restore vnavmesh.sln
-dotnet build vnavmesh.sln --configuration Debug
+dotnet build vnavmesh/vnavmesh.csproj --configuration Debug
 dotnet build vnavmesh/vnavmesh.csproj --configuration Release
 git submodule update --init --recursive   # required if DotRecast/ is uninitialized
 ```
