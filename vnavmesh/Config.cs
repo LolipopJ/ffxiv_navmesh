@@ -36,18 +36,18 @@ public class Config
     public float StuckTolerance = 0.5f;
     public int StuckTimeoutMs = 500;
     public bool RetryOnStuck = true;
-    public float RandomnessMultiplier = 1f;
+    public float RandomnessMultiplier = 0f;
     public bool EnableRandomReplan = false;
-    public int ReplanMinMs = 1500;
+    public int ReplanMinMs = 3000;
     public int ReplanMaxMs = 6000;
     public bool ReplanTakeOverManualPath = false;
     public bool EnableGroundCostNoise = false;
-    public float GroundCostNoiseStrength = 0.6f;
+    public float GroundCostNoiseStrength = 0.65f;
     public bool EnableGroundWaypointOffset = false;
     public float GroundWaypointOffsetRadius = 2.5f;
     public bool ApplyPerturbationToIpcPathfind = true;
     public bool EnableGroundCornerClearance = false;
-    public float GroundCornerClearanceMax = 0.8f;
+    public float GroundCornerClearanceMax = 0.65f;
     public bool EnableFlyingAltitudeBias = false;
     public float FlyingAltitudeBiasMax = 8.0f;
     public bool EnableIntermediateCornerCut = false;
@@ -437,18 +437,18 @@ public class Config
     public void ApplyRandomizationPreset(RandomizationPreset preset)
     {
         // Reset all randomization & smoothing fields to defaults first
-        RandomnessMultiplier = 1f;
+        RandomnessMultiplier = 0f;
         EnableRandomReplan = false;
-        ReplanMinMs = 1500;
+        ReplanMinMs = 3000;
         ReplanMaxMs = 6000;
         ReplanTakeOverManualPath = false;
         EnableGroundCostNoise = false;
-        GroundCostNoiseStrength = 0.6f;
+        GroundCostNoiseStrength = 0.65f;
         EnableGroundWaypointOffset = false;
         GroundWaypointOffsetRadius = 2.5f;
         ApplyPerturbationToIpcPathfind = true;
         EnableGroundCornerClearance = false;
-        GroundCornerClearanceMax = 0.8f;
+        GroundCornerClearanceMax = 0.65f;
         EnableFlyingAltitudeBias = false;
         FlyingAltitudeBiasMax = 8.0f;
         EnableIntermediateCornerCut = false;
@@ -463,70 +463,71 @@ public class Config
             case RandomizationPreset.Default:
                 break;
             case RandomizationPreset.DailyBalanced:
-                EnableGroundCostNoise = true;
-                EnableLookaheadSteering = true;
-                LookaheadDistance = 2.5f;
-                GroundCostNoiseStrength = 0.65f;
-                EnableGroundCornerClearance = true;
-                GroundCornerClearanceMax = 0.65f;
-                EnableFlyingAltitudeBias = true;
-                FlyingAltitudeBiasMax = 8.0f;
-                EnableTurnSmoothing = true;
-                TurnSmoothSpeedDeg = 540f;
+                ApplyDailyBalancedPreset();
                 break;
             case RandomizationPreset.MaxVariety:
                 EnableGroundCostNoise = true;
-                EnableLookaheadSteering = true;
-                LookaheadDistance = 3.0f;
-                GroundCostNoiseStrength = 0.75f;
+                GroundCostNoiseStrength = 1.2f;
                 EnableGroundWaypointOffset = true;
-                GroundWaypointOffsetRadius = 2.75f;
+                GroundWaypointOffsetRadius = 3.5f;
                 EnableGroundCornerClearance = true;
                 GroundCornerClearanceMax = 0.8f;
                 EnableFlyingAltitudeBias = true;
                 FlyingAltitudeBiasMax = 12.0f;
+                RandomnessMultiplier = 1.0f;
+                EnableLookaheadSteering = true;
+                LookaheadDistance = 2.5f;
                 EnableTurnSmoothing = true;
                 TurnSmoothSpeedDeg = 540f;
                 break;
             case RandomizationPreset.HighFreqIpc:
+                ApplyPerturbationToIpcPathfind = false;
                 EnableGroundCornerClearance = true;
-                EnableLookaheadSteering = true;
-                LookaheadDistance = 2.5f;
                 GroundCornerClearanceMax = 0.6f;
                 EnableFlyingAltitudeBias = true;
                 FlyingAltitudeBiasMax = 8.0f;
-                ApplyPerturbationToIpcPathfind = false;
+                RandomnessMultiplier = 0.5f;
+                EnableLookaheadSteering = true;
+                LookaheadDistance = 2.5f;
                 EnableTurnSmoothing = true;
                 TurnSmoothSpeedDeg = 540f;
                 break;
             case RandomizationPreset.TightCorridors:
+                ApplyPerturbationToIpcPathfind = false;
                 EnableGroundCornerClearance = true;
+                GroundCornerClearanceMax = 0.45f;
+                RandomnessMultiplier = 0f;
                 EnableLookaheadSteering = true;
                 LookaheadDistance = 1.25f;
-                GroundCornerClearanceMax = 0.45f;
                 EnableTurnSmoothing = true;
-                TurnSmoothSpeedDeg = 630f;
+                TurnSmoothSpeedDeg = 720f;
                 break;
             case RandomizationPreset.PeriodicReplan:
+                ApplyDailyBalancedPreset();
                 EnableRandomReplan = true;
-                EnableLookaheadSteering = true;
-                LookaheadDistance = 2.5f;
                 ReplanMinMs = 3000;
                 ReplanMaxMs = 6000;
                 ReplanTakeOverManualPath = false;
-                EnableGroundCostNoise = true;
-                GroundCostNoiseStrength = 0.6f;
-                EnableGroundCornerClearance = true;
-                GroundCornerClearanceMax = 0.65f;
-                EnableFlyingAltitudeBias = true;
-                FlyingAltitudeBiasMax = 8.0f;
-                EnableTurnSmoothing = true;
-                TurnSmoothSpeedDeg = 540f;
                 break;
         }
 
         SanitizeRandomizationSettings();
         NotifyModified();
+    }
+
+    private void ApplyDailyBalancedPreset()
+    {
+        EnableGroundCostNoise = true;
+        GroundCostNoiseStrength = 0.65f;
+        EnableGroundCornerClearance = true;
+        GroundCornerClearanceMax = 0.65f;
+        EnableFlyingAltitudeBias = true;
+        FlyingAltitudeBiasMax = 8.0f;
+        RandomnessMultiplier = 0.7f;
+        EnableLookaheadSteering = true;
+        LookaheadDistance = 2.5f;
+        EnableTurnSmoothing = true;
+        TurnSmoothSpeedDeg = 540f;
     }
 
     public RandomizationPreset? GetActiveRandomizationPreset()
@@ -683,11 +684,12 @@ public class Config
 
     public void SanitizeRandomizationSettings()
     {
+        RandomnessMultiplier = float.IsFinite(RandomnessMultiplier) ? Math.Clamp(RandomnessMultiplier, 0f, 1.0f) : 0f;
         ReplanMinMs = Math.Clamp(ReplanMinMs, 500, 30_000);
         ReplanMaxMs = Math.Clamp(ReplanMaxMs, ReplanMinMs, 30_000);
-        GroundCostNoiseStrength = float.IsFinite(GroundCostNoiseStrength) ? Math.Clamp(GroundCostNoiseStrength, 0.05f, 3.0f) : 0.6f;
+        GroundCostNoiseStrength = float.IsFinite(GroundCostNoiseStrength) ? Math.Clamp(GroundCostNoiseStrength, 0.05f, 3.0f) : 0.65f;
         GroundWaypointOffsetRadius = float.IsFinite(GroundWaypointOffsetRadius) ? Math.Clamp(GroundWaypointOffsetRadius, 0.5f, 6.0f) : 2.5f;
-        GroundCornerClearanceMax = float.IsFinite(GroundCornerClearanceMax) ? Math.Clamp(GroundCornerClearanceMax, 0.2f, 2.0f) : 0.8f;
+        GroundCornerClearanceMax = float.IsFinite(GroundCornerClearanceMax) ? Math.Clamp(GroundCornerClearanceMax, 0.2f, 2.0f) : 0.65f;
         FlyingAltitudeBiasMax = float.IsFinite(FlyingAltitudeBiasMax) ? Math.Clamp(FlyingAltitudeBiasMax, 1.0f, 25.0f) : 8.0f;
         IntermediateCornerCutRadius = float.IsFinite(IntermediateCornerCutRadius) ? Math.Clamp(IntermediateCornerCutRadius, 0.3f, 1.5f) : 0.75f;
         LookaheadDistance = float.IsFinite(LookaheadDistance) ? Math.Clamp(LookaheadDistance, 0.5f, 6.0f) : 2.5f;

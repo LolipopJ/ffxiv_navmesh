@@ -286,7 +286,7 @@ public sealed class NavmeshManager : IDisposable
 					var safeMargin = avoidRadius + 1f;
 					var endpointsOutsideAvoid = NavmeshQuery.DistanceXZ(from, ac) > safeMargin && NavmeshQuery.DistanceXZ(to, ac) > safeMargin;
 					if (endpointsOutsideAvoid)
-						forceAvoidFilter = Service.Config.EnableGroundCostNoise || Service.Config.EnableGroundWaypointOffset || Service.Config.EnableGroundCornerClearance || range >= 1.0f;
+						forceAvoidFilter = Service.Config.EnableGroundCostNoise || Service.Config.EnableGroundWaypointOffset || Service.Config.EnableGroundCornerClearance;
 					else
 						effectivePerturbation = false; // avoid perturbing when start/end is already inside or touching the avoid disc
 				}

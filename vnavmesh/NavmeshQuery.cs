@@ -206,7 +206,8 @@ public class NavmeshQuery
 		var effectiveUseRaycast = useRaycast && !disableAnyAngleForNoise;
 		var effectiveTo = to;
 		var effectiveRange = range;
-		if (allowPerturbation && range >= 1.0f && TryJitterGoalWithinTolerance(to, range, filter, avoidCenter, avoidRadius) is { } jitteredTo)
+		var hasGroundRandomization = Service.Config.EnableGroundCostNoise || Service.Config.EnableGroundWaypointOffset || Service.Config.EnableGroundCornerClearance;
+		if (allowPerturbation && hasGroundRandomization && range >= 1.0f && TryJitterGoalWithinTolerance(to, range, filter, avoidCenter, avoidRadius) is { } jitteredTo)
 		{
 			effectiveTo = jitteredTo;
 			effectiveRange = 0f;
@@ -324,7 +325,7 @@ public class NavmeshQuery
 		var anchor = SamplePointAndTangentAlongPathXZ(basePath, prefixCount, targetDist, out var tangentXZ);
 
 		var maxRadius = Service.Config.GroundWaypointOffsetRadius;
-		var minRadius = MathF.Max(0.4f, maxRadius * 0.4f);
+		var minRadius = MathF.Max(0.2f, maxRadius * 0.4f);
 
 		var anchorRef = FindNearestMeshPoly(anchor, 2f, 3f, allowUnreachable: false);
 		if (anchorRef == 0)

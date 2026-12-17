@@ -32,8 +32,10 @@ public class VoxelPathfind
     private float _avoidRadius;
     private float _avoidRadiusSq;
     private float _minAvoidDistSq; // don't go closer to center than this (start dist if inside, else full radius)
+    private bool _allowPerturbation;
     private bool _hasCruiseAltitudeBias;
     private float _cruiseTargetY;
+    private float _altitudePenaltyMaxDiff;
     private Vector3 _startPos;
     private float _totalHorizDistSq;
 
@@ -48,6 +50,7 @@ public class VoxelPathfind
     public List<(ulong voxel, Vector3 p)> FindPath(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool useRaycast, bool returnIntermediatePoints, CancellationToken cancel, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false)
     {
         _useRaycast = useRaycast;
+        _allowPerturbation = allowPerturbation;
         _avoidCenter = avoidCenter ?? default;
         _avoidRadius = avoidRadius > 0 && avoidCenter.HasValue ? avoidRadius : 0;
         _avoidRadiusSq = _avoidRadius * _avoidRadius;
@@ -61,6 +64,7 @@ public class VoxelPathfind
             var minBias = MathF.Min(1.5f, maxBias * 0.5f);
             var deltaY = minBias + (float)_rng.NextDouble() * (maxBias - minBias);
             _cruiseTargetY = MathF.Max(fromPos.Y, toPos.Y) + deltaY;
+            _altitudePenaltyMaxDiff = MathF.Max(15f, maxBias);
             _startPos = fromPos;
             _hasCruiseAltitudeBias = true;
         }
@@ -600,7 +604,7 @@ public class VoxelPathfind
     private Random _rng = new();
     private float CalculateGScore(ref Node parent, ulong destVoxel, Vector3 destPos, ref int parentIndex)
     {
-        float randomFactor = (float)_rng.NextDouble() * Service.Config.RandomnessMultiplier;
+        float randomFactor = _allowPerturbation ? (float)_rng.NextDouble() * Service.Config.RandomnessMultiplier : 0f;
 
         float baseDistance;
         float parentBaseG;
@@ -648,7 +652,7 @@ public class VoxelPathfind
             var bell = 4f * t * (1f - t);
             var lineY = _startPos.Y + (_goalPos.Y - _startPos.Y) * t;
             var desiredY = lineY + (_cruiseTargetY - lineY) * bell;
-            altitudePenalty = MathF.Min(MathF.Abs(mid.Y - desiredY), 15f) * 0.025f * baseDistance;
+            altitudePenalty = MathF.Min(MathF.Abs(mid.Y - desiredY), _altitudePenaltyMaxDiff) * 0.025f * baseDistance;
         }
 
         return parentBaseG + baseDistance + randomFactor + verticalPenalty + altitudePenalty;
