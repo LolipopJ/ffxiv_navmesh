@@ -70,14 +70,14 @@ public class NavmeshBuilder
         Navmesh = new(navmeshVersion, navmesh, volume);
 
         // calculate derived parameters
-        _walkableClimbVoxels = (int)MathF.Floor(Settings.AgentMaxClimb / Settings.CellHeight);
+        _walkableClimbVoxels = (int)MathF.Floor(Settings.AgentMaxClimb / Settings.CellHeight + 1e-4f);
         _walkableHeightVoxels = (int)MathF.Ceiling(Settings.AgentHeight / Settings.CellHeight);
         _walkableRadiusVoxels = (int)MathF.Ceiling(Settings.AgentRadius / Settings.CellSize);
         _walkableNormalThreshold = Settings.AgentMaxSlopeDeg.Degrees().Cos();
         _borderSizeVoxels = 3 + _walkableRadiusVoxels;
         _borderSizeWorld = _borderSizeVoxels * Settings.CellSize;
-        _tileSizeXVoxels = (int)MathF.Ceiling(navmeshParams.tileWidth / Settings.CellSize) + 2 * _borderSizeVoxels;
-        _tileSizeZVoxels = (int)MathF.Ceiling(navmeshParams.tileHeight / Settings.CellSize) + 2 * _borderSizeVoxels;
+        _tileSizeXVoxels = (int)MathF.Ceiling(navmeshParams.tileWidth / Settings.CellSize - 1e-4f) + 2 * _borderSizeVoxels;
+        _tileSizeZVoxels = (int)MathF.Ceiling(navmeshParams.tileHeight / Settings.CellSize - 1e-4f) + 2 * _borderSizeVoxels;
         if (volume != null)
         {
             _voxelizerNumY = Settings.NumTiles[0];

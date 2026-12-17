@@ -29,5 +29,6 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Disable the `Restore default properties` button and `Custom Navmesh Properties` section in Config when custom navmesh settings are turned off.
 - Correct Recast parameter help tooltips (`AgentMaxClimb`, `DetailMaxSampleError`, `RegionMergeSize`) and document all seven edge climb/jump link parameters across all locales.
 - Decouple `vnavmesh.Nav.PathfindCancelAll` IPC from full navmesh reloads by cancelling only queued and in-progress pathfinding queries via a dedicated query cancellation token.
+- Auto-tune custom `NavmeshSettings` values to the nearest valid constraint on commit/load (snapping `CellSize` to divide `tileWidth` so inter-tile links stay connected, capping `PolyMaxVerts` at `6`, enforcing `AgentHeight`/`AgentMaxClimb >= CellHeight`, `DetailSampleDist` in `0` or `>= 0.9`, `Min <= Max` bounds, and voxelizer capacity limits) and guard tile voxel rounding in `NavmeshBuilder`.
 
 [unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/commits/master

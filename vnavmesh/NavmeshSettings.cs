@@ -56,6 +56,16 @@ public class NavmeshSettings
     public int[] NumTiles = [16, 8, 8];
 
 
+    public const float WorldSize = 2048f;
+    public const float MinCellSize = 0.1f;
+    public const float MaxCellSize = 1.0f;
+    public const float MinCellHeight = 0.1f;
+    public const float MaxCellHeight = 1.0f;
+    public const int MaxTileCoreVoxels = 2048;
+    public const long MaxVoxelizerVoxels = 1L << 28;
+    public const int MinPolyMaxVerts = 3;
+    public const int MaxPolyMaxVerts = 6;
+
     private static readonly int[] _numTileOptions = [1, 2, 4, 8, 16, 32];
     public static readonly NavmeshSettings Default = new();
     private static readonly FieldInfo[] _instanceFields = typeof(NavmeshSettings).GetFields(BindingFlags.Public | BindingFlags.Instance);
@@ -70,19 +80,110 @@ public class NavmeshSettings
 
     public void Sanitize()
     {
-        if (CellSize <= 0f || !float.IsFinite(CellSize))
-            CellSize = Default.CellSize;
-        if (CellHeight <= 0f || !float.IsFinite(CellHeight))
-            CellHeight = Default.CellHeight;
-        if (PolyMaxVerts < 3)
-            PolyMaxVerts = Default.PolyMaxVerts;
         if (NumTiles is not { Length: 3 })
             NumTiles = [.. Default.NumTiles];
         for (int i = 0; i < 3; ++i)
+            NumTiles[i] = SnapPow2TileCount(NumTiles[i], Default.NumTiles[i]);
+
+        while (ComputeVoxelizerVoxels(NumTiles) > MaxVoxelizerVoxels)
         {
-            if (NumTiles[i] is < 1 or > 32 || !BitOperations.IsPow2(NumTiles[i]))
-                NumTiles[i] = Default.NumTiles[i];
+            if (NumTiles[2] > 1)
+                NumTiles[2] >>= 1;
+            else if (NumTiles[1] > 1)
+                NumTiles[1] >>= 1;
+            else if (NumTiles[0] > 1)
+                NumTiles[0] >>= 1;
+            else
+                break;
         }
+
+        CellSize = SnapCellSizeToTileWidth(ClampFinite(CellSize, MinCellSize, MaxCellSize, Default.CellSize), NumTiles[0]);
+        CellHeight = ClampFinite(CellHeight, MinCellHeight, MaxCellHeight, Default.CellHeight);
+
+        AgentHeight = ClampFinite(AgentHeight, 0.1f, 5.0f, Default.AgentHeight);
+        if (AgentHeight < CellHeight)
+            AgentHeight = CellHeight;
+
+        AgentRadius = ClampFinite(AgentRadius, 0.0f, 5.0f, Default.AgentRadius);
+
+        AgentMaxClimb = ClampFinite(AgentMaxClimb, 0.1f, 5.0f, Default.AgentMaxClimb);
+        if (AgentMaxClimb < CellHeight)
+            AgentMaxClimb = CellHeight;
+
+        AgentMaxSlopeDeg = ClampFinite(AgentMaxSlopeDeg, 1.0f, 89.0f, Default.AgentMaxSlopeDeg);
+
+        RegionMinSize = ClampFinite(RegionMinSize, 0.0f, 150.0f, Default.RegionMinSize);
+        RegionMergeSize = ClampFinite(RegionMergeSize, 0.0f, 150.0f, Default.RegionMergeSize);
+        if (RegionMergeSize < RegionMinSize)
+            RegionMergeSize = RegionMinSize;
+
+        PolyMaxEdgeLen = ClampFinite(PolyMaxEdgeLen, 0.0f, 50.0f, Default.PolyMaxEdgeLen);
+        PolyMaxSimplificationError = ClampFinite(PolyMaxSimplificationError, 0.1f, 3.0f, Default.PolyMaxSimplificationError);
+        PolyMaxVerts = Math.Clamp(PolyMaxVerts, MinPolyMaxVerts, MaxPolyMaxVerts);
+
+        DetailSampleDist = ClampFinite(DetailSampleDist, 0.0f, 16.0f, Default.DetailSampleDist);
+        if (DetailSampleDist > 0f && DetailSampleDist < 0.9f)
+            DetailSampleDist = DetailSampleDist < 0.45f ? 0f : 0.9f;
+        DetailMaxSampleError = ClampFinite(DetailMaxSampleError, 0.0f, 16.0f, Default.DetailMaxSampleError);
+
+        GroundTolerance = ClampFinite(GroundTolerance, 0.0f, 50.0f, Default.GroundTolerance);
+        ClimbDownDistance = ClampFinite(ClimbDownDistance, 0.0f, 100.0f, Default.ClimbDownDistance);
+        ClimbDownMinHeight = ClampFinite(ClimbDownMinHeight, 0.0f, 100.0f, Default.ClimbDownMinHeight);
+        ClimbDownMaxHeight = ClampFinite(ClimbDownMaxHeight, 0.0f, 100.0f, Default.ClimbDownMaxHeight);
+        if (ClimbDownMaxHeight < ClimbDownMinHeight)
+            ClimbDownMaxHeight = ClimbDownMinHeight;
+
+        EdgeJumpEndDistance = ClampFinite(EdgeJumpEndDistance, 0.0f, 100.0f, Default.EdgeJumpEndDistance);
+        EdgeJumpHeight = ClampFinite(EdgeJumpHeight, 0.0f, 10.0f, Default.EdgeJumpHeight);
+        EdgeJumpMinDrop = ClampFinite(EdgeJumpMinDrop, 0.0f, 100.0f, Default.EdgeJumpMinDrop);
+        EdgeJumpMaxDrop = ClampFinite(EdgeJumpMaxDrop, 0.0f, 1000.0f, Default.EdgeJumpMaxDrop);
+        if (EdgeJumpMaxDrop < EdgeJumpMinDrop)
+            EdgeJumpMaxDrop = EdgeJumpMinDrop;
+    }
+
+    public static float SnapCellSizeToTileWidth(float cellSize, int numTilesL1)
+    {
+        var tileWidth = WorldSize / Math.Clamp(numTilesL1, 1, 32);
+        var minVoxels = Math.Max(1, (int)MathF.Ceiling(tileWidth / MaxCellSize - 1e-4f));
+        var maxVoxels = Math.Max(minVoxels, Math.Min(MaxTileCoreVoxels, (int)MathF.Floor(tileWidth / MinCellSize + 1e-4f)));
+
+        var clamped = Math.Clamp(cellSize, tileWidth / maxVoxels, tileWidth / minVoxels);
+        var exactVoxels = tileWidth / clamped;
+        var lowN = Math.Clamp((int)MathF.Floor(exactVoxels), minVoxels, maxVoxels);
+        var highN = Math.Clamp((int)MathF.Ceiling(exactVoxels), minVoxels, maxVoxels);
+
+        var lowCs = tileWidth / lowN;
+        var highCs = tileWidth / highN;
+        return MathF.Abs(lowCs - clamped) <= MathF.Abs(highCs - clamped) ? lowCs : highCs;
+    }
+
+    private static float ClampFinite(float value, float min, float max, float fallback) =>
+        float.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
+
+    private static int SnapPow2TileCount(int value, int fallback)
+    {
+        if (value <= 0)
+            return fallback;
+        int best = _numTileOptions[0];
+        int bestDist = Math.Abs(value - best);
+        for (int i = 1; i < _numTileOptions.Length; ++i)
+        {
+            var opt = _numTileOptions[i];
+            var dist = Math.Abs(value - opt);
+            if (dist < bestDist)
+            {
+                best = opt;
+                bestDist = dist;
+            }
+        }
+        return best;
+    }
+
+    private static long ComputeVoxelizerVoxels(int[] numTiles)
+    {
+        long nx = (long)numTiles[1] * numTiles[2];
+        long ny = (long)numTiles[0] * numTiles[1] * numTiles[2];
+        return nx * ny * nx;
     }
 
     public bool EqualsSettings(NavmeshSettings other) =>
@@ -150,19 +251,24 @@ public class NavmeshSettings
 
     public void Draw()
     {
-        DrawConfigFloat(ref CellSize, 0.1f, 1.0f, 0.01f, "cell_size", "settings.cell_size", "settings.cell_size.help");
-        DrawConfigFloat(ref CellHeight, 0.1f, 1.0f, 0.01f, "cell_height", "settings.cell_height", "settings.cell_height.help");
+        DrawConfigFloat(ref CellSize, MinCellSize, MaxCellSize, 0.01f, "cell_size", "settings.cell_size", "settings.cell_size.help", format: "%.4f");
+        DrawConfigFloat(ref CellHeight, MinCellHeight, MaxCellHeight, 0.01f, "cell_height", "settings.cell_height", "settings.cell_height.help");
         DrawConfigFloat(ref AgentHeight, 0.1f, 5.0f, 0.1f, "agent_height", "settings.agent_height", "settings.agent_height.help");
         DrawConfigFloat(ref AgentRadius, 0.0f, 5.0f, 0.1f, "agent_radius", "settings.agent_radius", "settings.agent_radius.help");
         DrawConfigFloat(ref AgentMaxClimb, 0.1f, 5.0f, 0.1f, "agent_max_climb", "settings.agent_max_climb", "settings.agent_max_climb.help");
-        DrawConfigFloat(ref AgentMaxSlopeDeg, 0.0f, 90.0f, 1.0f, "agent_max_slope", "settings.agent_max_slope", "settings.agent_max_slope.help");
+        DrawConfigFloat(ref AgentMaxSlopeDeg, 1.0f, 89.0f, 1.0f, "agent_max_slope", "settings.agent_max_slope", "settings.agent_max_slope.help");
         DrawConfigFilteringCombo(ref Filtering, "filtering", "settings.filtering", "settings.filtering.help");
         DrawConfigFloat(ref RegionMinSize, 0.0f, 150.0f, 1.0f, "region_min_size", "settings.region_min_size", "settings.region_min_size.help");
-        DrawConfigFloat(ref RegionMergeSize, 0.0f, 150.0f, 1.0f, "region_merge_size", "settings.region_merge_size", "settings.region_merge_size.help");
+        if (DrawConfigFloat(ref RegionMergeSize, 0.0f, 150.0f, 1.0f, "region_merge_size", "settings.region_merge_size", "settings.region_merge_size.help", sanitize: false))
+        {
+            if (RegionMergeSize < RegionMinSize)
+                RegionMinSize = RegionMergeSize;
+            Sanitize();
+        }
         DrawConfigPartitioningCombo(ref Partitioning, "partitioning", "settings.partitioning", "settings.partitioning.help");
         DrawConfigFloat(ref PolyMaxEdgeLen, 0.0f, 50.0f, 1.0f, "poly_max_edge_len", "settings.poly_max_edge_len", "settings.poly_max_edge_len.help");
         DrawConfigFloat(ref PolyMaxSimplificationError, 0.1f, 3.0f, 0.1f, "poly_max_simplification_error", "settings.poly_max_simplification_error", "settings.poly_max_simplification_error.help");
-        DrawConfigInt(ref PolyMaxVerts, 3, 12, 1, "poly_max_verts", "settings.poly_max_verts", "settings.poly_max_verts.help"); // TODO: fix the limit to make it always suitable for detour
+        DrawConfigInt(ref PolyMaxVerts, MinPolyMaxVerts, MaxPolyMaxVerts, 1, "poly_max_verts", "settings.poly_max_verts", "settings.poly_max_verts.help");
         DrawConfigFloat(ref DetailSampleDist, 0.0f, 16.0f, 1.0f, "detail_sample_dist", "settings.detail_sample_dist", "settings.detail_sample_dist.help"); // TODO: verify that it's actually in voxels
         DrawConfigFloat(ref DetailMaxSampleError, 0.0f, 16.0f, 1.0f, "detail_max_sample_error", "settings.detail_max_sample_error", "settings.detail_max_sample_error.help"); // TODO: verify that it's actually in voxels
         DrawConfigPow2IntCombo(ref NumTiles[0], "l1_tile_count", "settings.l1_tile_count", "settings.l1_tile_count.help");
@@ -173,24 +279,37 @@ public class NavmeshSettings
         ImGui.Checkbox($"{Loc.T("settings.generate_edge_jump_links")}###generate_edge_jump_links", ref GenerateEdgeJumpLinks);
         DrawConfigFloat(ref GroundTolerance, 0, 50, 0.1f, "ground_tolerance", "settings.ground_tolerance", "settings.ground_tolerance.help");
         DrawConfigFloat(ref ClimbDownDistance, 0, 100, 0.1f, "climb_down_distance", "settings.climb_down_distance", "settings.climb_down_distance.help");
-        DrawConfigFloat(ref ClimbDownMaxHeight, 0, 100, 0.5f, "climb_down_max_height", "settings.climb_down_max_height", "settings.climb_down_max_height.help");
+        if (DrawConfigFloat(ref ClimbDownMaxHeight, 0, 100, 0.5f, "climb_down_max_height", "settings.climb_down_max_height", "settings.climb_down_max_height.help", sanitize: false))
+        {
+            if (ClimbDownMaxHeight < ClimbDownMinHeight)
+                ClimbDownMinHeight = ClimbDownMaxHeight;
+            Sanitize();
+        }
         DrawConfigFloat(ref ClimbDownMinHeight, 0, 100, 0.5f, "climb_down_min_height", "settings.climb_down_min_height", "settings.climb_down_min_height.help");
         DrawConfigFloat(ref EdgeJumpEndDistance, 0, 100, 0.5f, "edge_jump_end_distance", "settings.edge_jump_end_distance", "settings.edge_jump_end_distance.help");
         DrawConfigFloat(ref EdgeJumpHeight, 0, 10, 0.1f, "edge_jump_height", "settings.edge_jump_height", "settings.edge_jump_height.help");
-        DrawConfigFloat(ref EdgeJumpMaxDrop, 0, 1000, 1.0f, "edge_jump_max_drop", "settings.edge_jump_max_drop", "settings.edge_jump_max_drop.help");
+        if (DrawConfigFloat(ref EdgeJumpMaxDrop, 0, 1000, 1.0f, "edge_jump_max_drop", "settings.edge_jump_max_drop", "settings.edge_jump_max_drop.help", sanitize: false))
+        {
+            if (EdgeJumpMaxDrop < EdgeJumpMinDrop)
+                EdgeJumpMinDrop = EdgeJumpMaxDrop;
+            Sanitize();
+        }
         DrawConfigFloat(ref EdgeJumpMinDrop, 0, 100, 0.1f, "edge_jump_min_drop", "settings.edge_jump_min_drop", "settings.edge_jump_min_drop.help");
     }
 
-    private void DrawConfigFloat(ref float value, float min, float max, float increment, string id, string labelKey, string helpKey)
+    private bool DrawConfigFloat(ref float value, float min, float max, float increment, string id, string labelKey, string helpKey, string format = "%.3f", bool sanitize = true)
     {
         ImGui.SetNextItemWidth(300);
-        var changed = ImGui.InputFloat($"{Loc.T(labelKey)}###{id}", ref value, increment, increment * 10f, "%.3f", ImGuiInputTextFlags.EnterReturnsTrue);
-        if (changed || ImGui.IsItemDeactivatedAfterEdit())
+        var changed = ImGui.InputFloat($"{Loc.T(labelKey)}###{id}", ref value, increment, increment * 10f, format, ImGuiInputTextFlags.EnterReturnsTrue);
+        var committed = changed || ImGui.IsItemDeactivatedAfterEdit();
+        if (committed)
         {
             value = float.IsFinite(value) ? Math.Clamp(value, min, max) : min;
-            Sanitize();
+            if (sanitize)
+                Sanitize();
         }
         ImGuiComponents.HelpMarker(Loc.T(helpKey));
+        return committed;
     }
 
     private void DrawConfigInt(ref int value, int min, int max, int increment, string id, string labelKey, string helpKey)

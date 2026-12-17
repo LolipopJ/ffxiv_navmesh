@@ -29,5 +29,6 @@
 - 未启用自定义导航网格属性时，一并禁用“恢复默认属性”按钮和“自定义导航网格属性”折叠区域。
 - 修正 Recast 参数本地化说明（`AgentMaxClimb`、`DetailMaxSampleError`、`RegionMergeSize`）并补全 7 个边缘攀爬/跳跃下落链接参数的说明文案。
 - 将 `vnavmesh.Nav.PathfindCancelAll` IPC 与全量导航网格重载解耦，通过独立查询取消令牌仅取消排队及进行中的寻路任务。
+- 加固自定义 `NavmeshSettings` 参数校验并在提交/加载时自动调优到最近可用值（将 `CellSize` 贴齐为 `tileWidth` 的整除值以避免跨 Tile 断连、限制 `PolyMaxVerts <= 6`、保证 `AgentHeight`/`AgentMaxClimb >= CellHeight`、`DetailSampleDist` 为 `0` 或 `>= 0.9`、`Min <= Max` 区间有效及飞行体素容量上限），并修正 `NavmeshBuilder` 的 Tile 体素取整误差。
 
 [unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/commits/master
