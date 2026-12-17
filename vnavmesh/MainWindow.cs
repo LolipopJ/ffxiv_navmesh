@@ -76,9 +76,17 @@ public class MainWindow : Window, IDisposable
 	private void DrawZoneActionBar()
 	{
 		var progress = _manager.LoadTaskProgress;
-		if (progress >= 0)
+		if (_manager.IsBuildActive)
 		{
-			ImGui.ProgressBar(progress, new Vector2(200, 0));
+			ImGui.ProgressBar(Math.Max(0f, progress), new Vector2(200, 0));
+			ImGui.SameLine();
+			using (ImRaii.Disabled(_manager.IsBuildCancelled))
+			{
+				if (ImGui.Button($"{Loc.T("window.bar.cancel_build")}###bar_cancel_build"))
+					_manager.CancelBuild();
+			}
+			if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+				ImGui.SetTooltip(Loc.T("window.bar.cancel_build.tooltip"));
 		}
 		else
 		{
@@ -96,6 +104,8 @@ public class MainWindow : Window, IDisposable
 
 		ImGui.SameLine();
 		var zoneStatus = string.IsNullOrEmpty(_manager.CurrentKey) ? Loc.T("dtr.not_ready") : _manager.CurrentKey;
+		if (_manager.IsBuildCancelled && !string.IsNullOrEmpty(_manager.CurrentKey))
+			zoneStatus = $"{zoneStatus} ({Loc.T("dtr.cancelled")})";
 		ImGui.TextUnformatted(zoneStatus);
 	}
 

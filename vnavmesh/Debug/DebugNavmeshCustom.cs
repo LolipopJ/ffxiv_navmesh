@@ -128,7 +128,7 @@ class DebugNavmeshCustom : IDisposable
 				var intermediates = new IntermediateData(builder.NumTilesX, builder.NumTilesZ);
 				if (includeTiles)
 				{
-					foreach (var result in builder.BuildTiles(() => ct.ThrowIfCancellationRequested()))
+					foreach (var result in builder.BuildTiles(() => ct.ThrowIfCancellationRequested(), ct))
 					{
 						ct.ThrowIfCancellationRequested();
 						intermediates.Tiles[result.tileX, result.tileZ] = result;

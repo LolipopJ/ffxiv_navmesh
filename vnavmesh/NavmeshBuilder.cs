@@ -91,10 +91,12 @@ public class NavmeshBuilder
         }
     }
 
-    // TODO this is kinda more complicated than it needs to be because we're trying to maintain tile order in the output mesh
-    public List<RcBuilderResult> BuildTiles(Action? onTileFinished = null)
+    // Build all remaining tiles concurrently (skipping tiles already present in checkpoint) and merge in deterministic (z, x) order.
+    // Waits for all in-flight workers to exit before returning on cancellation so checkpoint streams can be closed safely.
+    public List<RcBuilderResult> BuildTiles(Action? onTileFinished = null, CancellationToken cancel = default, NavmeshCheckpoint? checkpoint = null)
     {
-        var tasks = new List<Task<(DtMeshData?, VoxelMap?, RcBuilderResult)>>();
+        var tasks = new List<Task>();
+        var builtTiles = new (DtMeshData? Mesh, VoxelMap? Volume, RcBuilderResult? Result)[NumTilesX, NumTilesZ];
 
         int threadCount;
 
@@ -106,20 +108,26 @@ public class NavmeshBuilder
             threadCount = wantedThreads;
         threadCount = Math.Clamp(threadCount, 1, maxThreads);
 
-        var sem = new SemaphoreSlim(threadCount, threadCount);
+        using var sem = new SemaphoreSlim(threadCount, threadCount);
 
         for (var z = 0; z < NumTilesZ; z++)
         {
             for (var x = 0; x < NumTilesX; x++)
             {
+                if (checkpoint != null && checkpoint.HasTile(x, z))
+                    continue;
+
                 var z0 = z;
                 var x0 = x;
                 tasks.Add(Task.Run(async () =>
                 {
-                    await sem.WaitAsync();
+                    cancel.ThrowIfCancellationRequested();
+                    await sem.WaitAsync(cancel).ConfigureAwait(false);
                     try
                     {
-                        var (tile, vox, rc) = BuildTile(x0, z0);
+                        cancel.ThrowIfCancellationRequested();
+                        var (tile, vox, rc) = BuildTile(x0, z0, cancel);
+                        cancel.ThrowIfCancellationRequested();
 
                         VoxelMap? thisVolume = null;
                         if (vox != null)
@@ -128,29 +136,59 @@ public class NavmeshBuilder
                             thisVolume.Build(vox, x0, z0);
                         }
 
+                        cancel.ThrowIfCancellationRequested();
+                        checkpoint?.RecordTile(x0, z0, tile, thisVolume);
+                        builtTiles[x0, z0] = (tile, thisVolume, rc);
                         onTileFinished?.Invoke();
-                        return (tile, thisVolume, rc);
                     }
                     finally
                     {
                         sem.Release();
                     }
-                }));
+                }, cancel));
             }
         }
 
-        var results = new List<RcBuilderResult>();
-
-        foreach (var t in tasks)
+        if (tasks.Count > 0)
         {
-            t.Wait();
-            var (tile, vox, result) = t.Result;
-            if (tile != null)
-                Navmesh.Mesh.AddTile(tile, 0, 0);
-            if (Navmesh.Volume != null && vox != null)
-                MergeTile(Navmesh.Volume, result.tileX, result.tileZ, vox);
+            try
+            {
+                Task.WhenAll(tasks).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                cancel.ThrowIfCancellationRequested();
+                throw;
+            }
+        }
 
-            results.Add(result);
+        cancel.ThrowIfCancellationRequested();
+
+        var results = new List<RcBuilderResult>();
+        for (var z = 0; z < NumTilesZ; z++)
+        {
+            for (var x = 0; x < NumTilesX; x++)
+            {
+                DtMeshData? tile;
+                VoxelMap? vox;
+                if (checkpoint != null && checkpoint.TryGetTile(x, z, out var cached))
+                {
+                    tile = cached.Mesh;
+                    vox = cached.Volume;
+                }
+                else
+                {
+                    tile = builtTiles[x, z].Mesh;
+                    vox = builtTiles[x, z].Volume;
+                }
+
+                if (tile != null)
+                    Navmesh.Mesh.AddTile(tile, 0, 0);
+                if (Navmesh.Volume != null && vox != null)
+                    MergeTile(Navmesh.Volume, x, z, vox);
+                if (builtTiles[x, z].Result is { } result)
+                    results.Add(result);
+            }
         }
 
         return results;
@@ -175,8 +213,9 @@ public class NavmeshBuilder
     }
 
     // this can be called concurrently; returns intermediate data that can be discarded if not used
-    public (DtMeshData?, Voxelizer?, RcBuilderResult) BuildTile(int x, int z)
+    public (DtMeshData?, Voxelizer?, RcBuilderResult) BuildTile(int x, int z, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         var timer = Timer.Create();
 
         // 0. calculate tile bounds
@@ -200,6 +239,7 @@ public class NavmeshBuilder
         var rasterizer = new NavmeshRasterizer(shf, _walkableNormalThreshold, _walkableClimbVoxels, _walkableHeightVoxels, Settings.Filtering.HasFlag(NavmeshSettings.Filter.Interiors), vox, Telemetry);
         rasterizer.Rasterize(Scene, SceneExtractor.MeshType.FileMesh | SceneExtractor.MeshType.CylinderMesh | SceneExtractor.MeshType.AnalyticShape, true, true); // rasterize normal geometry
         rasterizer.Rasterize(Scene, SceneExtractor.MeshType.Terrain | SceneExtractor.MeshType.AnalyticPlane, false, true); // rasterize terrain and bounding planes
+        cancel.ThrowIfCancellationRequested();
 
         // 2. perform a bunch of postprocessing on a heightfield
         if (Settings.Filtering.HasFlag(NavmeshSettings.Filter.LowHangingObstacles))
@@ -229,6 +269,7 @@ public class NavmeshBuilder
         // also note that for each span, y is equal to the solid span's smax (makes sense - in solid, walkable voxel is one containing walkable geometry, so free area is 'above')
         // h is not really used beyond connectivity calculations (it's a distance to the next span - potentially of null area - or to maxheight)
         var chf = RcCompacts.BuildCompactHeightfield(Telemetry, _walkableHeightVoxels, _walkableClimbVoxels, shf);
+        cancel.ThrowIfCancellationRequested();
 
         // 4. mark spans that are too close to unwalkable as unwalkable, to account for actor's non-zero radius
         // this changes area of some spans from walkable to non-walkable
@@ -254,6 +295,8 @@ public class NavmeshBuilder
             RcRegions.BuildLayerRegions(Telemetry, chf, regionMinArea);
         }
 
+        cancel.ThrowIfCancellationRequested();
+
         // 6. build contours around regions, then simplify them to reduce vertex count
         // contour set is just a list of contours, each of which is (when projected to XZ plane) a simple non-convex polygon that belong to a single region with a single area id
         var polyMaxEdgeLenVoxels = (int)(Settings.PolyMaxEdgeLen / Settings.CellSize);
@@ -263,6 +306,8 @@ public class NavmeshBuilder
         var pmesh = RcMeshs.BuildPolyMesh(Telemetry, cset, Settings.PolyMaxVerts);
         for (int i = 0; i < pmesh.npolys; ++i)
             pmesh.flags[i] = 1;
+
+        cancel.ThrowIfCancellationRequested();
 
         // 8. split polygonal mesh into triangular mesh with correct height
         // this step is optional
@@ -360,6 +405,7 @@ public class NavmeshBuilder
             addConnections(bl.Build(cfg, JumpLinkType.EDGE_JUMP));
         }
 
+        cancel.ThrowIfCancellationRequested();
         var navmeshData = DtNavMeshBuilder.CreateNavMeshData(navmeshConfig);
 
         Service.Log.Debug($"built navmesh tile {x}x{z} in {timer.Value().TotalMilliseconds}ms");

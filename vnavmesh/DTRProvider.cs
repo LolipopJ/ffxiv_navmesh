@@ -11,7 +11,7 @@ public class DTRProvider : IDisposable
     private AsyncMoveRequest _asyncMove;
     private FollowPath _followPath;
     private IDtrBarEntry _dtrBarEntry;
-    private (string Lang, bool Detailed, int ProgressPct, bool Ready, bool PathfindInProgress, int NumQueued, bool AsyncMoveActive, bool IsMoving)? _lastState;
+    private (string Lang, bool Detailed, int ProgressPct, bool Ready, bool Cancelled, bool PathfindInProgress, int NumQueued, bool AsyncMoveActive, bool IsMoving)? _lastState;
 
     public DTRProvider(NavmeshManager manager, AsyncMoveRequest asyncMove, FollowPath followPath)
     {
@@ -35,18 +35,19 @@ public class DTRProvider : IDisposable
         var loadProgress = _manager.LoadTaskProgress;
         var progressPct = loadProgress >= 0 ? (int)MathF.Round(loadProgress * 100f) : -1;
         var ready = _manager.Navmesh != null;
+        var cancelled = _manager.IsBuildCancelled;
         var detailed = Service.Config.ShowQueryStatusInDTR;
         var pathfindInProgress = _manager.PathfindInProgress;
         var numQueued = _manager.NumQueuedPathfindRequests;
         var asyncMoveActive = _asyncMove.TaskInProgress;
         var isMoving = _followPath.Waypoints.Count > 0;
 
-        var state = (Loc.ActiveLanguage, detailed, progressPct, ready, pathfindInProgress, numQueued, asyncMoveActive, isMoving);
+        var state = (Loc.ActiveLanguage, detailed, progressPct, ready, cancelled, pathfindInProgress, numQueued, asyncMoveActive, isMoving);
         if (_lastState == state)
             return;
         _lastState = state;
 
-        var meshStatus = progressPct >= 0 ? $"{progressPct}%" : ready ? Loc.T("dtr.ready") : Loc.T("dtr.not_ready");
+        var meshStatus = cancelled ? Loc.T("dtr.cancelled") : progressPct >= 0 ? $"{progressPct}%" : ready ? Loc.T("dtr.ready") : Loc.T("dtr.not_ready");
         var statusText = Loc.T("dtr.prefix") + meshStatus;
 
         if (detailed && (pathfindInProgress || numQueued > 0))

@@ -18,6 +18,7 @@ class IPCProvider : IDisposable
 		RegisterFunc("Nav.BuildProgress", () => navmeshManager.LoadTaskProgress);
 		RegisterFunc("Nav.Reload", () => navmeshManager.Reload(true));
 		RegisterFunc("Nav.Rebuild", () => navmeshManager.Reload(false));
+		RegisterFunc("Nav.CancelBuild", () => navmeshManager.CancelBuild());
 		RegisterFunc("Nav.Pathfind", (Vector3 from, Vector3 to, bool fly) => navmeshManager.QueryPathBasic(from, to, fly));
 		RegisterFunc("Nav.PathfindWithTolerance", (Vector3 from, Vector3 to, bool fly, float range) => navmeshManager.QueryPathBasic(from, to, fly, range));
 		RegisterFunc("Nav.PathfindAvoid", (Vector3 from, Vector3 to, bool fly, Vector3 avoidCenter, float avoidRadius) => navmeshManager.QueryPathBasic(from, to, fly, avoidCenter: avoidCenter, avoidRadius: avoidRadius));

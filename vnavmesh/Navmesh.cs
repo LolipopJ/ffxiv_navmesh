@@ -106,7 +106,7 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 		writer.Write(opt.maxPolys);
 	}
 
-	private static DtMeshData DeserializeMeshTile(BinaryReader reader)
+	internal static DtMeshData DeserializeMeshTile(BinaryReader reader)
 	{
 		var tile = new DtMeshData();
 		tile.header = new();
@@ -192,7 +192,7 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 		return tile;
 	}
 
-	private static void SerializeMeshTile(BinaryWriter writer, DtMeshData tile)
+	internal static void SerializeMeshTile(BinaryWriter writer, DtMeshData tile)
 	{
 		writer.Write(tile.header.x);
 		writer.Write(tile.header.y);
@@ -299,7 +299,7 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 		SerializeVolumeTile(writer, volume.RootTile);
 	}
 
-	private static unsafe void DeserializeVolumeTile(BinaryReader reader, VoxelMap.Tile tile)
+	internal static unsafe void DeserializeVolumeTile(BinaryReader reader, VoxelMap.Tile tile)
 	{
 		for (int i = 0; i < tile.Contents.Length; ++i)
 		{
@@ -322,7 +322,7 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 		}
 	}
 
-	private static unsafe void SerializeVolumeTile(BinaryWriter writer, VoxelMap.Tile tile)
+	internal static unsafe void SerializeVolumeTile(BinaryWriter writer, VoxelMap.Tile tile)
 	{
 		// use simple run-length encoding for fully empty / fully solid tiles
 		for (int i = 0; i < tile.Contents.Length; ++i)

@@ -8,6 +8,8 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Added
 
+- Add cancellable navmesh builds (`/vnav cancel`, top-bar Cancel button, and `vnavmesh.Nav.CancelBuild` IPC) that halt in-flight tile workers cleanly and stay idle in the current zone until manually reloaded/rebuilt or entering another zone.
+- Add resumable per-tile build checkpoints (`.navmesh.part`) so interrupted or zone-switched builds continue from completed tiles on next load, automatically invalidating and rebuilding from scratch when mesh settings or versions change.
 - Add permanent custom navmesh property settings with optional per-territory overrides, automatic cache invalidation, and rebuild/clear-cache controls, including the `/vnav rebuildall` command.
 - Add randomness-oriented custom navmesh property presets (`Default`, `Stable Direct`, `Natural Variety`, `High Variety`) with an inline rebuild prompt when the loaded zone mesh is outdated.
 - Add periodic random replanning for active paths, plus optional ground path perturbation through polygon edge cost noise and intermediate waypoint offsets.

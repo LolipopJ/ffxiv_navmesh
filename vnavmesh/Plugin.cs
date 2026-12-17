@@ -156,6 +156,9 @@ public sealed class Plugin : IDalamudPlugin
             case "rebuildall":
                 _navmeshManager.ClearAllCacheAndRebuild();
                 break;
+            case "cancel":
+                _navmeshManager.CancelBuild();
+                break;
             case "moveto":
                 MoveToCommand(args, false, false);
                 break;

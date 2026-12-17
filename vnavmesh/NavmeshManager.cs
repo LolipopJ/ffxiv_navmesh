@@ -30,6 +30,11 @@ public sealed class NavmeshManager : IDisposable
 	private volatile float _loadTaskProgress = -1;
 	public float LoadTaskProgress => _loadTaskProgress; // negative if load task is not running, otherwise in [0, 1] range
 
+	private volatile bool _loadTaskPending;
+	private volatile bool _isBuildCancelled;
+	public bool IsBuildCancelled => _isBuildCancelled;
+	public bool IsBuildActive => _loadTaskProgress >= 0 || _loadTaskPending;
+
 	private CancellationTokenSource? _currentCTS; // this is signalled when mesh is unloaded; cancels both mesh load and all linked query tasks
 	private CancellationTokenSource? _queryCTS; // linked to _currentCTS; signalled to cancel queued/in-progress pathfinding queries without reloading the mesh
 	private Task _lastLoadQueryTask; // we limit the concurrency to max 1 running task (otherwise we'd need multiple Query objects, which aren't lightweight); note that each task completes on main thread!
@@ -42,28 +47,32 @@ public sealed class NavmeshManager : IDisposable
 
 	private DirectoryInfo _cacheDir;
 	private bool _disposed;
+	private sealed record BuildInfo(NavmeshCustomization Customization, int Version);
+	private sealed record OutdatedCheckCache(Navmesh? Mesh, int ConfigRev, int BuildVer, bool Cancelled, bool IsOutdated);
+
 	private NavmeshCustomization? _loadedCustomization;
-	private Navmesh? _outdatedCheckMesh;
-	private int _outdatedCheckConfigRev = -1;
-	private bool _isCurrentNavmeshOutdated;
+	private volatile BuildInfo? _lastBuildInfo;
+	private OutdatedCheckCache? _outdatedCheckCache;
 
 	public bool IsCurrentNavmeshOutdated
 	{
 		get
 		{
 			var mesh = Navmesh;
-			var cust = _loadedCustomization;
-			if (mesh == null || cust == null)
+			var cancelled = _isBuildCancelled;
+			var lastBuild = _lastBuildInfo;
+			var cust = mesh != null ? _loadedCustomization : (cancelled ? lastBuild?.Customization : null);
+			if (cust == null)
 				return false;
+			var currentVer = mesh != null ? mesh.CustomizationVersion : lastBuild!.Version;
 			var rev = Service.Config.Revision;
-			if (ReferenceEquals(_outdatedCheckMesh, mesh) && _outdatedCheckConfigRev == rev)
-				return _isCurrentNavmeshOutdated;
+			if (_outdatedCheckCache is { } cache && ReferenceEquals(cache.Mesh, mesh) && cache.ConfigRev == rev && cache.BuildVer == currentVer && cache.Cancelled == cancelled)
+				return cache.IsOutdated;
 			var effective = Service.Config.GetEffectiveNavmeshSettings(cust);
 			var expected = NavmeshSettings.ComputeEffectiveVersion(cust, effective);
-			_outdatedCheckMesh = mesh;
-			_outdatedCheckConfigRev = rev;
-			_isCurrentNavmeshOutdated = mesh.CustomizationVersion != expected;
-			return _isCurrentNavmeshOutdated;
+			var outdated = currentVer != expected;
+			_outdatedCheckCache = new(mesh, rev, currentVer, cancelled, outdated);
+			return outdated;
 		}
 	}
 
@@ -96,24 +105,42 @@ public sealed class NavmeshManager : IDisposable
 				curKey = ""; // just unload existing mesh
 			}
 			Log($"Starting transition from '{CurrentKey}' to '{curKey}'");
+			_lastBuildInfo = null;
 			CurrentKey = curKey;
 			Reload(true);
 			// mesh load is now in progress
 		}
 	}
 
+	public bool CancelBuild()
+	{
+		if (_disposed || _currentCTS == null || (_loadTaskProgress < 0 && !_loadTaskPending))
+			return false;
+
+		Log($"Cancelling current build for '{CurrentKey}'");
+		_isBuildCancelled = true;
+		ClearState();
+		return true;
+	}
+
 	public bool Reload(bool allowLoadFromCache)
 	{
+		_isBuildCancelled = false;
 		ClearState();
 		if (CurrentKey.Length > 0)
 		{
+			_loadTaskPending = true;
 			var cts = _currentCTS = new();
 			_queryCTS = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
 			ExecuteWhenIdle(async cancel =>
 			{
 				_loadTaskProgress = 0;
 
-				using var resetLoadProgress = new OnDispose(() => _loadTaskProgress = -1);
+				using var resetLoadProgress = new OnDispose(() =>
+				{
+					_loadTaskProgress = -1;
+					_loadTaskPending = false;
+				});
 
 				var waitStart = DateTime.Now;
 
@@ -143,6 +170,7 @@ public sealed class NavmeshManager : IDisposable
 				Query = new(Navmesh);
 
 				var ff = await FloodFill.GetAsync();
+				cancel.ThrowIfCancellationRequested();
 				if (ff.TryLookup(scene.TerritoryID, out var points))
 					Prune(points);
 
@@ -154,6 +182,7 @@ public sealed class NavmeshManager : IDisposable
 
 	public bool ClearAllCacheAndRebuild()
 	{
+		_isBuildCancelled = false;
 		ClearState();
 		ExecuteWhenIdle(async _ =>
 		{
@@ -171,16 +200,20 @@ public sealed class NavmeshManager : IDisposable
 			return 0;
 
 		int deleted = 0;
-		foreach (var file in _cacheDir.EnumerateFiles("*.navmesh"))
+		foreach (var pattern in new[] { "*.navmesh", "*.navmesh.part", "*.navmesh.tmp" })
 		{
-			try
+			foreach (var file in _cacheDir.EnumerateFiles(pattern))
 			{
-				file.Delete();
-				++deleted;
-			}
-			catch (Exception ex)
-			{
-				Service.Log.Error($"[NavmeshManager] Failed to delete cache file '{file.FullName}': {ex}");
+				try
+				{
+					file.Delete();
+					if (pattern != "*.navmesh.tmp")
+						++deleted;
+				}
+				catch (Exception ex)
+				{
+					Service.Log.Error($"[NavmeshManager] Failed to delete cache file '{file.FullName}': {ex}");
+				}
 			}
 		}
 		return deleted;
@@ -191,6 +224,7 @@ public sealed class NavmeshManager : IDisposable
 		if (_disposed)
 			return;
 
+		_isBuildCancelled = false;
 		ClearState();
 		var cts = _currentCTS = new();
 		_queryCTS = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
@@ -405,6 +439,7 @@ public sealed class NavmeshManager : IDisposable
 		var queryCts = _queryCTS;
 		_currentCTS = null;
 		_queryCTS = null;
+		_loadTaskPending = false;
 		cts.Cancel();
 		queryCts?.Cancel();
 		Log("Queueing state clear");
@@ -426,12 +461,15 @@ public sealed class NavmeshManager : IDisposable
 		var customization = NavmeshCustomizationRegistry.ForTerritory(scene.TerritoryID);
 		var effectiveSettings = Service.Config.GetEffectiveNavmeshSettings(customization);
 		var expectedVersion = NavmeshSettings.ComputeEffectiveVersion(customization, effectiveSettings);
+		_lastBuildInfo = new(customization, expectedVersion);
 		Log($"Customization for '{scene.TerritoryID}': {customization.GetType()} (expectedVersion={expectedVersion}, custom={Service.Config.UseCustomNavmeshSettings})");
 
 		var layers = scene.FestivalLayers.ToList();
 
 		// try reading from cache
-		var cache = new FileInfo($"{_cacheDir.FullName}/{cacheKey}.navmesh");
+		var cache = new FileInfo(Path.Combine(_cacheDir.FullName, $"{cacheKey}.navmesh"));
+		var checkpointFile = new FileInfo(Path.Combine(_cacheDir.FullName, $"{cacheKey}.navmesh.part"));
+		var tempCache = new FileInfo(Path.Combine(_cacheDir.FullName, $"{cacheKey}.navmesh.tmp"));
 		if (allowLoadFromCache && cache.Exists)
 		{
 			try
@@ -440,34 +478,60 @@ public sealed class NavmeshManager : IDisposable
 				using var stream = cache.OpenRead();
 				using var reader = new BinaryReader(stream);
 				var mesh = Navmesh.Deserialize(reader, expectedVersion);
+				NavmeshCheckpoint.TryDelete(checkpointFile);
 				customization.CustomizeMesh(mesh, layers);
 				return mesh;
 			}
 			catch (Exception ex)
 			{
 				Log($"Failed to load cache: {ex}");
+				NavmeshCheckpoint.TryDelete(cache);
 			}
 		}
 		cancel.ThrowIfCancellationRequested();
 
-		// cache doesn't exist or can't be used for whatever reason - build navmesh from scratch
+		// cache doesn't exist or can't be used - build navmesh (resuming from checkpoint when allowed and compatible)
 		var builder = new NavmeshBuilder(scene, customization, effectiveSettings, expectedVersion);
-		var deltaProgress = 0.99f / (builder.NumTilesX * builder.NumTilesZ);
+		cancel.ThrowIfCancellationRequested();
+
+		using var checkpoint = NavmeshCheckpoint.OpenOrCreate(
+			checkpointFile,
+			expectedVersion,
+			builder.NumTilesX,
+			builder.NumTilesZ,
+			builder.Navmesh.Volume != null,
+			builder.Settings.NumTiles,
+			builder.BoundsMin,
+			builder.BoundsMax,
+			allowResume: allowLoadFromCache);
+
+		var totalTiles = Math.Max(1, builder.NumTilesX * builder.NumTilesZ);
+		var completedTiles = checkpoint.CompletedCount;
+		_loadTaskProgress = Math.Clamp(0.99f * completedTiles / totalTiles, 0f, 0.99f);
+
 		builder.BuildTiles(() =>
 		{
-			_loadTaskProgress += deltaProgress;
-			cancel.ThrowIfCancellationRequested();
-		});
+			var done = Interlocked.Increment(ref completedTiles);
+			_loadTaskProgress = Math.Clamp(0.99f * done / totalTiles, 0f, 0.99f);
+		}, cancel, checkpoint);
 
-		// write results to cache
+		// atomically write final cache and remove checkpoint
+		try
 		{
 			Service.Log.Debug($"Writing cache: {cache.FullName}");
-			using var stream = cache.Open(FileMode.Create, FileAccess.Write, FileShare.None);
-			using var writer = new BinaryWriter(stream);
-			builder.Navmesh.Serialize(writer);
+			using (var stream = tempCache.Open(FileMode.Create, FileAccess.Write, FileShare.None))
+			using (var writer = new BinaryWriter(stream))
+				builder.Navmesh.Serialize(writer);
+			File.Move(tempCache.FullName, cache.FullName, overwrite: true);
+			checkpoint.Delete();
+		}
+		catch
+		{
+			NavmeshCheckpoint.TryDelete(tempCache);
+			throw;
 		}
 		customization.CustomizeMesh(builder.Navmesh, layers);
-		deltaProgress += 0.01f;
+		_loadTaskProgress = 1f;
 		return builder.Navmesh;
 	}
 
