@@ -10,6 +10,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 - Add permanent custom navmesh property settings with optional per-territory overrides, automatic cache invalidation, and rebuild/clear-cache controls, including the `/vnav rebuildall` command.
 - Add periodic random replanning for active paths, plus optional ground path perturbation through polygon edge cost noise and intermediate waypoint offsets.
+- Add optional ground corner clearance jitter, flying cruise altitude bias, intermediate waypoint corner-cut tolerance, turn-rate smoothing, and a toggle to apply enabled perturbations to third-party `Nav.Pathfind*` IPC queries.
 
 ### Changed
 
@@ -18,6 +19,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Keep the base mesh status (`Ready` / build percentage) visible in DTR when detailed query status is disabled, appending concise `Pathfinding` and `Moving` suffixes instead of replacing the entire status.
 - Rename the `Randomness Multiplier` setting label to `Flying randomness multiplier` to clarify that it applies only to flying (voxel) pathfinding.
 - Move the `ForceShowGameCollision` toggle from the Config tab into the Collision debug tab and scope collision visualization to that tab only.
+- Upgrade ground cost noise to 2D spatially coherent noise (disabling `DT_FINDPATH_ANY_ANGLE` raycast shortcutting during noisy queries), constrain waypoint offset relays to a forward sector with per-trip lateral-side consistency, and add goal-tolerance jitter for ground queries with `range >= 1.0`.
 
 ### Fixed
 
@@ -28,6 +30,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Cache and render 3D debug preview lines (with waypoint count) for the `Pathfind` test button in the Navmesh Custom tab.
 - Disable the `Restore default properties` button and `Custom Navmesh Properties` section in Config when custom navmesh settings are turned off.
 - Correct Recast parameter help tooltips (`AgentMaxClimb`, `DetailMaxSampleError`, `RegionMergeSize`) and document all seven edge climb/jump link parameters across all locales.
+- Isolate background periodic replanning queries from externally exposed `Nav.PathfindInProgress` and `Nav.PathfindNumQueued` IPC counters, and require corridor-distance and navmesh/volume line-of-sight checks before pruning leading waypoints in `FollowPath.ReplaceWaypoints`.
 - Decouple `vnavmesh.Nav.PathfindCancelAll` IPC from full navmesh reloads by cancelling only queued and in-progress pathfinding queries via a dedicated query cancellation token.
 - Auto-tune custom `NavmeshSettings` values to the nearest valid constraint on commit/load (snapping `CellSize` to divide `tileWidth` so inter-tile links stay connected, capping `PolyMaxVerts` at `6`, enforcing `AgentHeight`/`AgentMaxClimb >= CellHeight`, `DetailSampleDist` in `0` or `>= 0.9`, `Min <= Max` bounds, and voxelizer capacity limits) and guard tile voxel rounding in `NavmeshBuilder`.
 

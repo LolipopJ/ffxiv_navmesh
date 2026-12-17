@@ -32,6 +32,10 @@ public class VoxelPathfind
     private float _avoidRadius;
     private float _avoidRadiusSq;
     private float _minAvoidDistSq; // don't go closer to center than this (start dist if inside, else full radius)
+    private bool _hasCruiseAltitudeBias;
+    private float _cruiseTargetY;
+    private Vector3 _startPos;
+    private float _totalHorizDistSq;
 
     public VoxelMap Volume => _volume;
     public Span<Node> NodeSpan => CollectionsMarshal.AsSpan(_nodes);
@@ -41,13 +45,29 @@ public class VoxelPathfind
         _volume = volume;
     }
 
-    public List<(ulong voxel, Vector3 p)> FindPath(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool useRaycast, bool returnIntermediatePoints, CancellationToken cancel, Vector3? avoidCenter = null, float avoidRadius = 0)
+    public List<(ulong voxel, Vector3 p)> FindPath(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool useRaycast, bool returnIntermediatePoints, CancellationToken cancel, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false)
     {
         _useRaycast = useRaycast;
         _avoidCenter = avoidCenter ?? default;
         _avoidRadius = avoidRadius > 0 && avoidCenter.HasValue ? avoidRadius : 0;
         _avoidRadiusSq = _avoidRadius * _avoidRadius;
         _minAvoidDistSq = _avoidRadius > 0 ? MathF.Min(_avoidRadiusSq, FlatDistSq(fromPos)) : 0;
+        var dx = toPos.X - fromPos.X;
+        var dz = toPos.Z - fromPos.Z;
+        _totalHorizDistSq = dx * dx + dz * dz;
+        if (allowPerturbation && Service.Config.EnableFlyingAltitudeBias && _totalHorizDistSq >= 225f)
+        {
+            var maxBias = Service.Config.FlyingAltitudeBiasMax;
+            var minBias = MathF.Min(1.5f, maxBias * 0.5f);
+            var deltaY = minBias + (float)_rng.NextDouble() * (maxBias - minBias);
+            _cruiseTargetY = MathF.Max(fromPos.Y, toPos.Y) + deltaY;
+            _startPos = fromPos;
+            _hasCruiseAltitudeBias = true;
+        }
+        else
+        {
+            _hasCruiseAltitudeBias = false;
+        }
 
         if (_avoidRadius > 0)
         {
@@ -618,8 +638,20 @@ public class VoxelPathfind
 
         float verticalDifference = MathF.Abs(fromPos.Y - destPos.Y);
         float verticalPenalty = 0.2f * verticalDifference;
+        float altitudePenalty = 0f;
+        if (_hasCruiseAltitudeBias && destVoxel != _goalVoxel && _totalHorizDistSq > 1e-4f)
+        {
+            var mid = (fromPos + destPos) * 0.5f;
+            var dx = _goalPos.X - _startPos.X;
+            var dz = _goalPos.Z - _startPos.Z;
+            var t = Math.Clamp(((mid.X - _startPos.X) * dx + (mid.Z - _startPos.Z) * dz) / _totalHorizDistSq, 0f, 1f);
+            var bell = 4f * t * (1f - t);
+            var lineY = _startPos.Y + (_goalPos.Y - _startPos.Y) * t;
+            var desiredY = lineY + (_cruiseTargetY - lineY) * bell;
+            altitudePenalty = MathF.Min(MathF.Abs(mid.Y - desiredY), 15f) * 0.025f * baseDistance;
+        }
 
-        return parentBaseG + baseDistance + randomFactor + verticalPenalty;
+        return parentBaseG + baseDistance + randomFactor + verticalPenalty + altitudePenalty;
     }
 
     private float FlatDistSq(Vector3 p)

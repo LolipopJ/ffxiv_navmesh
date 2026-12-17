@@ -19,6 +19,7 @@ public class FollowPath : IDisposable
 	public bool IgnoreDeltaY = false;
 	public float Tolerance = 0.25f;
 	public float DestinationTolerance = 0;
+	public Vector3? OriginalDestination { get; private set; }
 	public List<Waypoint> Waypoints = [];
 	public int PathGeneration { get; private set; }
 	public bool ReplanEligible { get; private set; }
@@ -33,6 +34,9 @@ public class FollowPath : IDisposable
 	private DateTime _nextJump;
 
 	private Vector3? posPreviousFrame;
+	private Vector3? _cornerCutWaypointPos;
+	private float _cornerCutRadius;
+	private Vector3? _cornerCutLastLosCheckPos;
 
 	private double _millisecondsWithNoSignificantMovement = 0;
 
@@ -76,10 +80,15 @@ public class FollowPath : IDisposable
 			var b = player.Position;
 			var c = posPreviousFrame ?? b;
 
-			if (DestinationTolerance > 0 && (b - Waypoints[^1].Position).Length() <= DestinationTolerance)
+			if (DestinationTolerance > 0)
 			{
-				Waypoints.Clear();
-				break;
+				var origDest = OriginalDestination;
+				var goalWasJittered = origDest.HasValue && (Waypoints[^1].Position - origDest.Value).LengthSquared() > 0.01f;
+				if (!goalWasJittered && (b - (origDest ?? Waypoints[^1].Position)).Length() <= DestinationTolerance)
+				{
+					Waypoints.Clear();
+					break;
+				}
 			}
 
 			if (CheckCondition(iid, out var proceed))
@@ -97,8 +106,12 @@ public class FollowPath : IDisposable
 				c.Y = 0;
 			}
 
-			if (DistanceToLineSegment(a, b, c) > Tolerance)
-				break;
+			var distToSeg = DistanceToLineSegment(a, b, c);
+			if (distToSeg > Tolerance)
+			{
+				if (!ShouldEarlyPopIntermediateWaypoint(player.Position, distToSeg))
+					break;
+			}
 
 			Waypoints.RemoveAt(0);
 		}
@@ -110,6 +123,8 @@ public class FollowPath : IDisposable
 			{
 				++PathGeneration;
 				ReplanEligible = false;
+				OriginalDestination = null;
+				ResetCornerCutCache();
 			}
 			posPreviousFrame = player.Position;
 			_movement.Enabled = _camera.Enabled = false;
@@ -132,9 +147,9 @@ public class FollowPath : IDisposable
 
 					if (_millisecondsWithNoSignificantMovement >= Service.Config.StuckTimeoutMs)
 					{
-						var destination = Waypoints[^1];
+						var destinationPos = OriginalDestination ?? Waypoints[^1].Position;
 						Stop();
-						OnStuck?.Invoke(destination.Position, !IgnoreDeltaY, DestinationTolerance);
+						OnStuck?.Invoke(destinationPos, !IgnoreDeltaY, DestinationTolerance);
 						return;
 					}
 				}
@@ -151,6 +166,7 @@ public class FollowPath : IDisposable
 			OverrideAFK.ResetTimers();
 			_movement.Enabled = MovementAllowed;
 			_movement.DesiredPosition = Waypoints[0].Position;
+			_movement.IsFinalWaypoint = Waypoints.Count == 1;
 			if (_movement.DesiredPosition.Y > player.Position.Y && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving] && !IgnoreDeltaY) //Only do this bit if on a flying path
 			{
 				// walk->fly transition (TODO: reconsider?)
@@ -211,6 +227,8 @@ public class FollowPath : IDisposable
 	{
 		++PathGeneration;
 		ReplanEligible = false;
+		OriginalDestination = null;
+		ResetCornerCutCache();
 		UpdateSharedState(false);
 		_millisecondsWithNoSignificantMovement = 0;
 		Waypoints.Clear();
@@ -229,14 +247,49 @@ public class FollowPath : IDisposable
 		}
 	}
 
-	public void Move(List<Waypoint> waypoints, bool ignoreDeltaY, float destTolerance = 0, bool replanEligible = false)
+	public void Move(List<Waypoint> waypoints, bool ignoreDeltaY, float destTolerance = 0, bool replanEligible = false, Vector3? originalDestination = null)
 	{
 		++PathGeneration;
 		ReplanEligible = replanEligible;
+		OriginalDestination = originalDestination;
+		ResetCornerCutCache();
 		UpdateSharedState(true);
 		Waypoints = waypoints;
 		IgnoreDeltaY = ignoreDeltaY;
 		DestinationTolerance = destTolerance;
+	}
+
+	private void ResetCornerCutCache()
+	{
+		_cornerCutWaypointPos = null;
+		_cornerCutLastLosCheckPos = null;
+	}
+
+	private bool ShouldEarlyPopIntermediateWaypoint(Vector3 playerPos, float distToSeg)
+	{
+		if (!Service.Config.EnableIntermediateCornerCut || !IgnoreDeltaY || Waypoints.Count <= 1)
+			return false;
+		if (Waypoints[0].Type != Navmesh.AreaId.Default || Waypoints[1].Type != Navmesh.AreaId.Default)
+			return false;
+
+		var maxCut = MathF.Max(Tolerance, Service.Config.IntermediateCornerCutRadius);
+		if (maxCut <= Tolerance || distToSeg > maxCut)
+			return false;
+
+		var wpPos = Waypoints[0].Position;
+		if (_cornerCutWaypointPos != wpPos)
+		{
+			_cornerCutWaypointPos = wpPos;
+			_cornerCutRadius = Tolerance + Random.Shared.NextSingle() * (maxCut - Tolerance);
+			_cornerCutLastLosCheckPos = null;
+		}
+		if (distToSeg > _cornerCutRadius)
+			return false;
+		if (_cornerCutLastLosCheckPos is { } lastCheck && (playerPos - lastCheck).LengthSquared() < 0.04f)
+			return false;
+
+		_cornerCutLastLosCheckPos = playerPos;
+		return _manager.Query?.HasMeshLineOfSight(playerPos, Waypoints[1].Position) == true;
 	}
 
 	// Seamlessly swaps waypoints without clearing Path.IsRunning or bumping PathGeneration
@@ -248,7 +301,8 @@ public class FollowPath : IDisposable
 		var player = Service.ObjectTable.LocalPlayer;
 		if (player != null)
 		{
-			// Drop leading waypoint(s) already behind the player from async query latency to avoid brief snap-back
+			var query = _manager.Query;
+			// Drop leading waypoint(s) already behind the player from async query latency only when corridor & LOS are safe
 			while (waypoints.Count > 1 && waypoints[0].Type == Navmesh.AreaId.Default)
 			{
 				var a = waypoints[0].Position;
@@ -262,14 +316,21 @@ public class FollowPath : IDisposable
 				}
 				var ab = b - a;
 				var ap = p - a;
-				if (ap.LengthSquared() <= 25f && Vector3.Dot(ap, ab) >= 0f)
-					waypoints.RemoveAt(0);
-				else
+				if (ap.LengthSquared() > 25f || Vector3.Dot(ap, ab) < 0f || DistanceToLineSegment(p, a, b) > 2.0f)
 					break;
+				if (query == null)
+					break;
+				var hasLos = IgnoreDeltaY
+					? query.HasMeshLineOfSight(player.Position, waypoints[1].Position)
+					: query.HasVolumeLineOfSight(player.Position, waypoints[1].Position);
+				if (!hasLos)
+					break;
+				waypoints.RemoveAt(0);
 			}
 		}
 
 		Waypoints = waypoints;
+		ResetCornerCutCache();
 		UpdateSharedState(true);
 		return true;
 	}
@@ -278,6 +339,8 @@ public class FollowPath : IDisposable
 	{
 		++PathGeneration;
 		ReplanEligible = false;
+		OriginalDestination = null;
+		ResetCornerCutCache();
 		UpdateSharedState(false);
 		Waypoints.Clear();
 	}

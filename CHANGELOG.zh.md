@@ -10,6 +10,7 @@
 
 - 新增永久生效的自定义导航网格属性设置，可保留按区域定制的覆盖项、在属性变化后自动失效旧缓存，并提供重建当前区域与清空全部缓存的按钮，同时新增 `/vnav rebuildall` 命令。
 - 新增移动路径的周期性随机重规划，并支持通过多边形边成本扰动与地面路径中间路点偏移实现可选的地面路径扰动。
+- 新增可选的地面拐角离墙余量随机化、飞行巡航高度偏置、中间拐点提前切弯容差、转向角速度平滑，以及将已开启的路径扰动应用到第三方 `Nav.Pathfind*` IPC 查询的开关。
 
 ### 变更
 
@@ -18,6 +19,7 @@
 - 关闭 DTR 详细查询状态时，保留基础网格状态（就绪/构建进度%），仅隐藏查询与排队计数并按实际状态追加“寻路中”/“移动中”后缀。
 - 将配置项“随机性倍率”更名为“飞行随机性倍率”，明确其仅作用于飞行（体素）寻路。
 - 将“始终可视化游戏碰撞体”（`ForceShowGameCollision`）开关从配置页移至碰撞调试标签页内，且启用后仅在该调试页内生效。
+- 将地面多边形代价噪声升级为 2D 空间相干低频噪声（噪声查询期间自动关闭 `DT_FINDPATH_ANY_ANGLE` 射线捷径），将中间路点偏移约束在前向扇区并保持单次行程同侧弧线偏置，并为 `range >= 1.0` 的地面查询补充目标容差内随机落点。
 
 ### 修复
 
@@ -28,6 +30,7 @@
 - 为 Navmesh Custom 标签页的 `Pathfind` 按钮缓存寻路结果并绘制 3D 调试预览线与路点数量。
 - 未启用自定义导航网格属性时，一并禁用“恢复默认属性”按钮和“自定义导航网格属性”折叠区域。
 - 修正 Recast 参数本地化说明（`AgentMaxClimb`、`DetailMaxSampleError`、`RegionMergeSize`）并补全 7 个边缘攀爬/跳跃下落链接参数的说明文案。
+- 将后台定期重规划查询与对外暴露的 `Nav.PathfindInProgress` / `Nav.PathfindNumQueued` IPC 计数完全隔离，并在 `FollowPath.ReplaceWaypoints` 丢弃前导路点前增加线段垂距与导航网格/体素视线校验以防止切角撞墙。
 - 将 `vnavmesh.Nav.PathfindCancelAll` IPC 与全量导航网格重载解耦，通过独立查询取消令牌仅取消排队及进行中的寻路任务。
 - 加固自定义 `NavmeshSettings` 参数校验并在提交/加载时自动调优到最近可用值（将 `CellSize` 贴齐为 `tileWidth` 的整除值以避免跨 Tile 断连、限制 `PolyMaxVerts <= 6`、保证 `AgentHeight`/`AgentMaxClimb >= CellHeight`、`DetailSampleDist` 为 `0` 或 `>= 0.9`、`Min <= Max` 区间有效及飞行体素容量上限），并修正 `NavmeshBuilder` 的 Tile 体素取整误差。
 

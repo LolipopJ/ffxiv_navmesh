@@ -34,9 +34,11 @@ public sealed class NavmeshManager : IDisposable
 	private CancellationTokenSource? _queryCTS; // linked to _currentCTS; signalled to cancel queued/in-progress pathfinding queries without reloading the mesh
 	private Task _lastLoadQueryTask; // we limit the concurrency to max 1 running task (otherwise we'd need multiple Query objects, which aren't lightweight); note that each task completes on main thread!
 
-	private int _numActivePathfinds;
-	public bool PathfindInProgress => Volatile.Read(ref _numActivePathfinds) > 0;
-	public int NumQueuedPathfindRequests => Math.Max(0, Volatile.Read(ref _numActivePathfinds) - 1);
+	private int _numPublicPathfinds;
+	private int _numBackgroundPathfinds;
+	public bool PathfindInProgress => Volatile.Read(ref _numPublicPathfinds) > 0;
+	public int NumQueuedPathfindRequests => Math.Max(0, Volatile.Read(ref _numPublicPathfinds) - 1);
+	internal bool HasAnyActivePathfinds => Volatile.Read(ref _numPublicPathfinds) + Volatile.Read(ref _numBackgroundPathfinds) > 0;
 
 	private DirectoryInfo _cacheDir;
 	private bool _disposed;
@@ -182,7 +184,7 @@ public sealed class NavmeshManager : IDisposable
 
 	public void CancelAllQueries()
 	{
-		if (_disposed || _currentCTS == null || Volatile.Read(ref _numActivePathfinds) == 0)
+		if (_disposed || _currentCTS == null || !HasAnyActivePathfinds)
 			return;
 
 		var oldQueryCts = _queryCTS;
@@ -195,14 +197,17 @@ public sealed class NavmeshManager : IDisposable
 		}
 	}
 
-	public Task<List<Waypoint>> QueryPath(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false)
+	public Task<List<Waypoint>> QueryPath(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false, bool isBackground = false, int preferredSide = 0)
 	{
 		if (_currentCTS == null || _queryCTS == null)
 			throw new Exception($"Can't initiate query - navmesh is not loaded");
 
 		// task can be cancelled by navmesh reload (_currentCTS), query-only cancellation (_queryCTS), or external token
 		var combined = CancellationTokenSource.CreateLinkedTokenSource(_queryCTS.Token, externalCancel);
-		Interlocked.Increment(ref _numActivePathfinds);
+		if (isBackground)
+			Interlocked.Increment(ref _numBackgroundPathfinds);
+		else
+			Interlocked.Increment(ref _numPublicPathfinds);
 		var task = ExecuteWhenIdle(async cancel =>
 		{
 			LogInfo($"Kicking off pathfind from {from} to {to}");
@@ -213,23 +218,38 @@ public sealed class NavmeshManager : IDisposable
 					throw new Exception($"Can't pathfind, navmesh did not build successfully");
 				Log($"Executing pathfind from {from} to {to}");
 				if (flying)
-					return Query.PathfindVolume(from, to, UseRaycasts, UseStringPulling, combined.Token, avoidCenter, avoidRadius);
-				var costNoiseStrength = allowPerturbation && Service.Config.EnableGroundCostNoise ? Service.Config.GroundCostNoiseStrength : 0f;
+					return Query.PathfindVolume(from, to, UseRaycasts, UseStringPulling, combined.Token, avoidCenter, avoidRadius, allowPerturbation: allowPerturbation);
+				var activeAvoidCenter = avoidRadius > 0 ? avoidCenter : null;
+				var effectivePerturbation = allowPerturbation;
+				var forceAvoidFilter = false;
+				if (activeAvoidCenter is { } ac && effectivePerturbation)
+				{
+					var safeMargin = avoidRadius + 1f;
+					var endpointsOutsideAvoid = NavmeshQuery.DistanceXZ(from, ac) > safeMargin && NavmeshQuery.DistanceXZ(to, ac) > safeMargin;
+					if (endpointsOutsideAvoid)
+						forceAvoidFilter = Service.Config.EnableGroundCostNoise || Service.Config.EnableGroundWaypointOffset || Service.Config.EnableGroundCornerClearance || range >= 1.0f;
+					else
+						effectivePerturbation = false; // avoid perturbing when start/end is already inside or touching the avoid disc
+				}
+				var costNoiseStrength = effectivePerturbation && Service.Config.EnableGroundCostNoise ? Service.Config.GroundCostNoiseStrength : 0f;
 				var costNoiseSeed = costNoiseStrength > 0f ? Random.Shared.Next() : 0;
-				// same fast-path as volume: don't pay for avoid filtering when the straight line never enters
-				IDtQueryFilter? filter = avoidRadius > 0 && avoidCenter is { } center && NavmeshQuery.SegmentEntersAvoid(from, to, center, avoidRadius)
+				// keep fast-path only when unperturbed and the straight line never enters the avoid disc
+				IDtQueryFilter? filter = activeAvoidCenter is { } center && (forceAvoidFilter || NavmeshQuery.SegmentEntersAvoid(from, to, center, avoidRadius))
 					? new NavmeshQuery.AvoidRadiusFilter(center, avoidRadius, costNoiseSeed, costNoiseStrength)
 					: costNoiseStrength > 0f
 						? new NavmeshQuery.TeleportAwareFilter(costNoiseSeed, costNoiseStrength)
 						: null;
-				return Query.PathfindMesh(from, to, UseRaycasts, UseStringPulling, range, combined.Token, filter, allowPerturbation: allowPerturbation);
+				return Query.PathfindMesh(from, to, UseRaycasts, UseStringPulling, range, combined.Token, filter, allowPerturbation: effectivePerturbation, disableAnyAngleForNoise: costNoiseStrength > 0f, avoidCenter: activeAvoidCenter, avoidRadius: avoidRadius, preferredSide: preferredSide);
 			}, combined.Token);
 			Log($"Pathfinding done: {path.Count} waypoints");
 			return path;
 		}, combined.Token);
 		_ = task.ContinueWith(_ =>
 		{
-			Interlocked.Decrement(ref _numActivePathfinds);
+			if (isBackground)
+				Interlocked.Decrement(ref _numBackgroundPathfinds);
+			else
+				Interlocked.Decrement(ref _numPublicPathfinds);
 			combined.Dispose();
 		}, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 		return task;
@@ -237,7 +257,7 @@ public sealed class NavmeshManager : IDisposable
 
 	public async Task<List<Vector3>> QueryPathBasic(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0)
 	{
-		var result = await QueryPath(from, to, flying, range, externalCancel, avoidCenter, avoidRadius);
+		var result = await QueryPath(from, to, flying, range, externalCancel, avoidCenter, avoidRadius, allowPerturbation: Service.Config.ApplyPerturbationToIpcPathfind);
 		return [.. result.Select(w => w.Position)];
 	}
 

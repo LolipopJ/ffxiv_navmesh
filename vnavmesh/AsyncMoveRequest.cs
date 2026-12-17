@@ -14,6 +14,7 @@ public class AsyncMoveRequest : IDisposable
 	private FollowPath _follow;
 	private Task<List<Waypoint>>? _pendingTask;
 	private bool _pendingFly;
+	private Vector3 _pendingDest;
 	private float _pendingDestRange;
 
 	private const float ReplanMinRemainingDistance = 5f;
@@ -22,6 +23,7 @@ public class AsyncMoveRequest : IDisposable
 	private CancellationTokenSource? _replanCts;
 	private int _replanGeneration;
 	private int _lastObservedGeneration = -1;
+	private int _tripArcSide;
 	private DateTime? _nextReplanAt;
 
 	public bool TaskInProgress => _pendingTask != null;
@@ -71,7 +73,7 @@ public class AsyncMoveRequest : IDisposable
 			Service.Log.Information($"Pathfinding complete");
 			try
 			{
-				_follow.Move(_pendingTask.Result, !_pendingFly, _pendingDestRange, replanEligible: true);
+				_follow.Move(_pendingTask.Result, !_pendingFly, _pendingDestRange, replanEligible: true, originalDestination: _pendingDest);
 				_lastObservedGeneration = _follow.PathGeneration;
 				_nextReplanAt = null;
 			}
@@ -96,12 +98,14 @@ public class AsyncMoveRequest : IDisposable
 
 		CancelReplan();
 		_nextReplanAt = null;
+		_tripArcSide = PickRandomArcSide();
 
 		var toleranceStr = range > 0 ? $" within {range}y" : "";
 
 		Service.Log.Info($"Queueing {(fly ? "fly" : "move")}-to {dest:f3}{toleranceStr}");
-		_pendingTask = _manager.QueryPath(Service.ObjectTable.LocalPlayer?.Position ?? default, dest, fly, range: range, allowPerturbation: true);
+		_pendingTask = _manager.QueryPath(Service.ObjectTable.LocalPlayer?.Position ?? default, dest, fly, range: range, allowPerturbation: true, preferredSide: _tripArcSide);
 		_pendingFly = fly;
+		_pendingDest = dest;
 		_pendingDestRange = range;
 		return true;
 	}
@@ -111,6 +115,7 @@ public class AsyncMoveRequest : IDisposable
 		if (_follow.PathGeneration != _lastObservedGeneration)
 		{
 			_lastObservedGeneration = _follow.PathGeneration;
+			_tripArcSide = PickRandomArcSide();
 			CancelReplan();
 			_nextReplanAt = null;
 		}
@@ -156,7 +161,7 @@ public class AsyncMoveRequest : IDisposable
 			return;
 
 		var player = Service.ObjectTable.LocalPlayer;
-		if (player == null || !_follow.MovementAllowed || _manager.Navmesh == null || _manager.Query == null || _manager.PathfindInProgress || _follow.IsInSpecialPath)
+		if (player == null || !_follow.MovementAllowed || _manager.Navmesh == null || _manager.Query == null || _manager.HasAnyActivePathfinds || _follow.IsInSpecialPath)
 		{
 			ScheduleNextReplan();
 			return;
@@ -169,7 +174,7 @@ public class AsyncMoveRequest : IDisposable
 			return;
 		}
 
-		var dest = _follow.Waypoints[^1].Position;
+		var dest = _follow.OriginalDestination ?? _follow.Waypoints[^1].Position;
 		var remainingDist = fly
 			? Vector3.Distance(player.Position, dest)
 			: MathF.Sqrt(MathF.Pow(player.Position.X - dest.X, 2) + MathF.Pow(player.Position.Z - dest.Z, 2));
@@ -182,9 +187,11 @@ public class AsyncMoveRequest : IDisposable
 
 		try
 		{
+			if (_tripArcSide == 0)
+				_tripArcSide = PickRandomArcSide();
 			_replanCts = new CancellationTokenSource();
 			_replanGeneration = _follow.PathGeneration;
-			_replanTask = _manager.QueryPath(player.Position, dest, fly, range: _follow.DestinationTolerance, externalCancel: _replanCts.Token, allowPerturbation: true);
+			_replanTask = _manager.QueryPath(player.Position, dest, fly, range: _follow.DestinationTolerance, externalCancel: _replanCts.Token, allowPerturbation: true, isBackground: true, preferredSide: _tripArcSide);
 			_nextReplanAt = null;
 			Service.Log.Debug($"[RandomReplan] Queued background {(fly ? "fly" : "move")} replan to {dest:f3} (remaining={remainingDist:f1}y)");
 		}
@@ -195,6 +202,8 @@ public class AsyncMoveRequest : IDisposable
 			ScheduleNextReplan();
 		}
 	}
+
+	private static int PickRandomArcSide() => Random.Shared.Next(2) == 0 ? -1 : 1;
 
 	private void ScheduleNextReplan()
 	{

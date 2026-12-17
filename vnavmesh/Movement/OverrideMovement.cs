@@ -2,6 +2,7 @@
 using Dalamud.Hooking;
 using Dalamud.Utility.Signatures;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -35,6 +36,7 @@ public unsafe class OverrideMovement : IDisposable
             else
             {
                 UserInput = false;
+                _smoothedDirH = null;
                 _rmiWalkHook.Disable();
                 _rmiFlyHook.Disable();
             }
@@ -43,12 +45,14 @@ public unsafe class OverrideMovement : IDisposable
 
     public bool IgnoreUserInput; // if true - override even if user tries to change camera orientation, otherwise override only if user does nothing
     public Vector3 DesiredPosition;
+    public bool IsFinalWaypoint;
     public float Precision = 0.01f;
 
     // true if player (or some other plugin) is pressing keys
     public bool UserInput { get; private set; }
 
     private bool _legacyMode;
+    private Angle? _smoothedDirH;
 
     private delegate bool RMIWalkIsInputEnabled(void* self);
     private RMIWalkIsInputEnabled _rmiWalkIsInputEnabled1;
@@ -91,6 +95,8 @@ public unsafe class OverrideMovement : IDisposable
         // TODO: we really need to introduce some extra checks that PlayerMoveController::readInput does - sometimes it skips reading input, and returning something non-zero breaks stuff...
         bool movementAllowed = bAdditiveUnk == 0 && _rmiWalkIsInputEnabled1(self) && _rmiWalkIsInputEnabled2(self); //&& !Service.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.BeingMoved];
         UserInput = *sumLeft != 0 || *sumForward != 0;
+        if (UserInput)
+            _smoothedDirH = null;
         if (movementAllowed && (IgnoreUserInput || *sumLeft == 0 && *sumForward == 0) && DirectionToDestination(false) is var relDir && relDir != null)
         {
             var dir = relDir.Value.h.ToDirection();
@@ -103,6 +109,8 @@ public unsafe class OverrideMovement : IDisposable
     {
         _rmiFlyHook.Original(self, result);
         UserInput = result->Forward != 0 || result->Left != 0 || result->Up != 0;
+        if (UserInput)
+            _smoothedDirH = null;
         // TODO: we really need to introduce some extra checks that PlayerMoveController::readInput does - sometimes it skips reading input, and returning something non-zero breaks stuff...
         if ((IgnoreUserInput || result->Forward == 0 && result->Left == 0 && result->Up == 0) && DirectionToDestination(true) is var relDir && relDir != null)
         {
@@ -124,6 +132,29 @@ public unsafe class OverrideMovement : IDisposable
             return null;
 
         var dirH = Angle.FromDirectionXZ(dist);
+        var horizDistSq = dist.X * dist.X + dist.Z * dist.Z;
+        if (Service.Config.EnableTurnSmoothing && (!IsFinalWaypoint || horizDistSq >= 2.25f))
+        {
+            if (_smoothedDirH is null)
+            {
+                _smoothedDirH = dirH;
+            }
+            else
+            {
+                var dt = Math.Clamp(Framework.Instance()->FrameDeltaTime, 0f, 0.1f);
+                var maxDelta = Service.Config.TurnSmoothSpeedDeg.Degrees().Rad * dt;
+                var delta = (dirH - _smoothedDirH.Value).Normalized();
+                _smoothedDirH = MathF.Abs(delta.Rad) <= maxDelta
+                    ? dirH
+                    : (_smoothedDirH.Value + Math.Clamp(delta.Rad, -maxDelta, maxDelta).Radians()).Normalized();
+            }
+            dirH = _smoothedDirH.Value;
+        }
+        else
+        {
+            _smoothedDirH = null;
+        }
+
         var dirV = allowVertical ? Angle.FromDirection(new(dist.Y, new Vector2(dist.X, dist.Z).Length())) : default;
 
         var refDir = _legacyMode

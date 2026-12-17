@@ -34,6 +34,15 @@ public class Config
     public float GroundCostNoiseStrength = 0.6f;
     public bool EnableGroundWaypointOffset = false;
     public float GroundWaypointOffsetRadius = 2.5f;
+    public bool ApplyPerturbationToIpcPathfind = true;
+    public bool EnableGroundCornerClearance = false;
+    public float GroundCornerClearanceMax = 0.8f;
+    public bool EnableFlyingAltitudeBias = false;
+    public float FlyingAltitudeBiasMax = 8.0f;
+    public bool EnableIntermediateCornerCut = false;
+    public float IntermediateCornerCutRadius = 0.75f;
+    public bool EnableTurnSmoothing = false;
+    public float TurnSmoothSpeedDeg = 540f;
     public int BuildMaxCores = 1;
     public bool UseCustomNavmeshSettings = false;
     public bool PreserveTerritoryCustomizations = true;
@@ -110,68 +119,140 @@ public class Config
                 ImGui.SetTooltip(Loc.T("config.retry_on_stuck.tooltip"));
         }
 
-        ImGui.SetNextItemWidth(200);
-        if (ImGui.SliderFloat($"{Loc.T("config.randomness_multiplier")}###randomness_multiplier", ref RandomnessMultiplier, 0f, 1.0f, "%.2f"))
-            NotifyModified();
-        ImGuiComponents.HelpMarker(Loc.T("config.randomness_multiplier.help"));
-
         ImGui.Separator();
-        if (ImGui.Checkbox($"{Loc.T("config.enable_random_replan")}###enable_random_replan", ref EnableRandomReplan))
-            NotifyModified();
-        ImGuiComponents.HelpMarker(Loc.T("config.enable_random_replan.help"));
-
-        if (EnableRandomReplan)
+        if (ImGui.CollapsingHeader($"{Loc.T("config.randomization_header")}###nav_randomization"))
         {
             using (ImRaii.PushIndent())
             {
                 ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderInt($"{Loc.T("config.replan_min_ms")}###replan_min_ms", ref ReplanMinMs, 500, 30_000))
+                if (ImGui.SliderFloat($"{Loc.T("config.randomness_multiplier")}###randomness_multiplier", ref RandomnessMultiplier, 0f, 1.0f, "%.2f"))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.randomness_multiplier.help"));
+
+                if (ImGui.Checkbox($"{Loc.T("config.enable_random_replan")}###enable_random_replan", ref EnableRandomReplan))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_random_replan.help"));
+
+                if (EnableRandomReplan)
                 {
-                    if (ReplanMaxMs < ReplanMinMs)
-                        ReplanMaxMs = ReplanMinMs;
-                    NotifyModified();
+                    using (ImRaii.PushIndent())
+                    {
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderInt($"{Loc.T("config.replan_min_ms")}###replan_min_ms", ref ReplanMinMs, 500, 30_000))
+                        {
+                            if (ReplanMaxMs < ReplanMinMs)
+                                ReplanMaxMs = ReplanMinMs;
+                            NotifyModified();
+                        }
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderInt($"{Loc.T("config.replan_max_ms")}###replan_max_ms", ref ReplanMaxMs, 500, 30_000))
+                        {
+                            if (ReplanMinMs > ReplanMaxMs)
+                                ReplanMinMs = ReplanMaxMs;
+                            NotifyModified();
+                        }
+                        if (ImGui.Checkbox($"{Loc.T("config.replan_take_over_manual")}###replan_take_over_manual", ref ReplanTakeOverManualPath))
+                            NotifyModified();
+                        ImGuiComponents.HelpMarker(Loc.T("config.replan_take_over_manual.help"));
+                    }
                 }
-                ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderInt($"{Loc.T("config.replan_max_ms")}###replan_max_ms", ref ReplanMaxMs, 500, 30_000))
+
+                if (ImGui.Checkbox($"{Loc.T("config.enable_ground_cost_noise")}###enable_ground_cost_noise", ref EnableGroundCostNoise))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_ground_cost_noise.help"));
+
+                if (EnableGroundCostNoise)
                 {
-                    if (ReplanMinMs > ReplanMaxMs)
-                        ReplanMinMs = ReplanMaxMs;
-                    NotifyModified();
+                    using (ImRaii.PushIndent())
+                    {
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderFloat($"{Loc.T("config.ground_cost_noise_strength")}###ground_cost_noise_strength", ref GroundCostNoiseStrength, 0.05f, 3.0f, "%.2f"))
+                            NotifyModified();
+                        ImGuiComponents.HelpMarker(Loc.T("config.ground_cost_noise_strength.help"));
+                    }
                 }
-                if (ImGui.Checkbox($"{Loc.T("config.replan_take_over_manual")}###replan_take_over_manual", ref ReplanTakeOverManualPath))
+
+                if (ImGui.Checkbox($"{Loc.T("config.enable_ground_waypoint_offset")}###enable_ground_waypoint_offset", ref EnableGroundWaypointOffset))
                     NotifyModified();
-                ImGuiComponents.HelpMarker(Loc.T("config.replan_take_over_manual.help"));
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_ground_waypoint_offset.help"));
+
+                if (EnableGroundWaypointOffset)
+                {
+                    using (ImRaii.PushIndent())
+                    {
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderFloat($"{Loc.T("config.ground_waypoint_offset_radius")}###ground_waypoint_offset_radius", ref GroundWaypointOffsetRadius, 0.5f, 6.0f, "%.2f"))
+                            NotifyModified();
+                        ImGuiComponents.HelpMarker(Loc.T("config.ground_waypoint_offset_radius.help"));
+                    }
+                }
+
+                if (ImGui.Checkbox($"{Loc.T("config.enable_ground_corner_clearance")}###enable_ground_corner_clearance", ref EnableGroundCornerClearance))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_ground_corner_clearance.help"));
+
+                if (EnableGroundCornerClearance)
+                {
+                    using (ImRaii.PushIndent())
+                    {
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderFloat($"{Loc.T("config.ground_corner_clearance_max")}###ground_corner_clearance_max", ref GroundCornerClearanceMax, 0.2f, 2.0f, "%.2f"))
+                            NotifyModified();
+                        ImGuiComponents.HelpMarker(Loc.T("config.ground_corner_clearance_max.help"));
+                    }
+                }
+
+                if (ImGui.Checkbox($"{Loc.T("config.apply_perturbation_to_ipc")}###apply_perturbation_to_ipc", ref ApplyPerturbationToIpcPathfind))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.apply_perturbation_to_ipc.help"));
+
+                if (ImGui.Checkbox($"{Loc.T("config.enable_flying_altitude_bias")}###enable_flying_altitude_bias", ref EnableFlyingAltitudeBias))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_flying_altitude_bias.help"));
+
+                if (EnableFlyingAltitudeBias)
+                {
+                    using (ImRaii.PushIndent())
+                    {
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderFloat($"{Loc.T("config.flying_altitude_bias_max")}###flying_altitude_bias_max", ref FlyingAltitudeBiasMax, 1.0f, 25.0f, "%.1f"))
+                            NotifyModified();
+                        ImGuiComponents.HelpMarker(Loc.T("config.flying_altitude_bias_max.help"));
+                    }
+                }
+
+                if (ImGui.Checkbox($"{Loc.T("config.enable_intermediate_corner_cut")}###enable_intermediate_corner_cut", ref EnableIntermediateCornerCut))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_intermediate_corner_cut.help"));
+
+                if (EnableIntermediateCornerCut)
+                {
+                    using (ImRaii.PushIndent())
+                    {
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderFloat($"{Loc.T("config.intermediate_corner_cut_radius")}###intermediate_corner_cut_radius", ref IntermediateCornerCutRadius, 0.3f, 1.5f, "%.2f"))
+                            NotifyModified();
+                        ImGuiComponents.HelpMarker(Loc.T("config.intermediate_corner_cut_radius.help"));
+                    }
+                }
+
+                if (ImGui.Checkbox($"{Loc.T("config.enable_turn_smoothing")}###enable_turn_smoothing", ref EnableTurnSmoothing))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker(Loc.T("config.enable_turn_smoothing.help"));
+
+                if (EnableTurnSmoothing)
+                {
+                    using (ImRaii.PushIndent())
+                    {
+                        ImGui.SetNextItemWidth(200);
+                        if (ImGui.SliderFloat($"{Loc.T("config.turn_smooth_speed_deg")}###turn_smooth_speed_deg", ref TurnSmoothSpeedDeg, 180f, 1080f, "%.0f"))
+                            NotifyModified();
+                        ImGuiComponents.HelpMarker(Loc.T("config.turn_smooth_speed_deg.help"));
+                    }
+                }
+
             }
         }
-
-        if (ImGui.Checkbox($"{Loc.T("config.enable_ground_cost_noise")}###enable_ground_cost_noise", ref EnableGroundCostNoise))
-            NotifyModified();
-        ImGuiComponents.HelpMarker(Loc.T("config.enable_ground_cost_noise.help"));
-
-        if (EnableGroundCostNoise)
-        {
-            using (ImRaii.PushIndent())
-            {
-                ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderFloat($"{Loc.T("config.ground_cost_noise_strength")}###ground_cost_noise_strength", ref GroundCostNoiseStrength, 0.05f, 3.0f, "%.2f"))
-                    NotifyModified();
-            }
-        }
-
-        if (ImGui.Checkbox($"{Loc.T("config.enable_ground_waypoint_offset")}###enable_ground_waypoint_offset", ref EnableGroundWaypointOffset))
-            NotifyModified();
-        ImGuiComponents.HelpMarker(Loc.T("config.enable_ground_waypoint_offset.help"));
-
-        if (EnableGroundWaypointOffset)
-        {
-            using (ImRaii.PushIndent())
-            {
-                ImGui.SetNextItemWidth(200);
-                if (ImGui.SliderFloat($"{Loc.T("config.ground_waypoint_offset_radius")}###ground_waypoint_offset_radius", ref GroundWaypointOffsetRadius, 0.5f, 6.0f, "%.2f"))
-                    NotifyModified();
-            }
-        }
-
         ImGui.Separator();
         if (ImGui.Checkbox($"{Loc.T("config.use_custom_navmesh")}###use_custom_navmesh", ref UseCustomNavmeshSettings))
             NotifyModified();
@@ -296,8 +377,12 @@ public class Config
     {
         ReplanMinMs = Math.Clamp(ReplanMinMs, 500, 30_000);
         ReplanMaxMs = Math.Clamp(ReplanMaxMs, ReplanMinMs, 30_000);
-        GroundCostNoiseStrength = Math.Clamp(GroundCostNoiseStrength, 0.05f, 3.0f);
-        GroundWaypointOffsetRadius = Math.Clamp(GroundWaypointOffsetRadius, 0.5f, 6.0f);
+        GroundCostNoiseStrength = float.IsFinite(GroundCostNoiseStrength) ? Math.Clamp(GroundCostNoiseStrength, 0.05f, 3.0f) : 0.6f;
+        GroundWaypointOffsetRadius = float.IsFinite(GroundWaypointOffsetRadius) ? Math.Clamp(GroundWaypointOffsetRadius, 0.5f, 6.0f) : 2.5f;
+        GroundCornerClearanceMax = float.IsFinite(GroundCornerClearanceMax) ? Math.Clamp(GroundCornerClearanceMax, 0.2f, 2.0f) : 0.8f;
+        FlyingAltitudeBiasMax = float.IsFinite(FlyingAltitudeBiasMax) ? Math.Clamp(FlyingAltitudeBiasMax, 1.0f, 25.0f) : 8.0f;
+        IntermediateCornerCutRadius = float.IsFinite(IntermediateCornerCutRadius) ? Math.Clamp(IntermediateCornerCutRadius, 0.3f, 1.5f) : 0.75f;
+        TurnSmoothSpeedDeg = float.IsFinite(TurnSmoothSpeedDeg) ? Math.Clamp(TurnSmoothSpeedDeg, 180f, 1080f) : 540f;
     }
 
     private static JObject ConvertConfig(JObject payload, int version)
