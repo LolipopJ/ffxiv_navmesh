@@ -29,10 +29,14 @@ normalize_version() {
 }
 
 compare_versions() {
+  local normalized_a normalized_b
   local -a a b
   local i
-  IFS='.' read -r -a a <<< "$1"
-  IFS='.' read -r -a b <<< "$2"
+  if ! normalized_a="$(normalize_version "$1")" || ! normalized_b="$(normalize_version "$2")"; then
+    return 1
+  fi
+  IFS='.' read -r -a a <<< "${normalized_a}"
+  IFS='.' read -r -a b <<< "${normalized_b}"
   for i in 0 1 2 3; do
     if (( a[i] < b[i] )); then
       echo -1
@@ -45,17 +49,82 @@ compare_versions() {
   echo 0
 }
 
-validate_version() {
+date_version() {
+  local year month day
+  IFS='-' read -r year month day <<< "$1"
+  if [[ -z "${year}" || -z "${month}" || -z "${day}" ]]; then
+    echo "::error::Invalid release date '$1'." >&2
+    return 1
+  fi
+  printf '%s.%s\n' "${year}" "$((10#${month} * 100 + 10#${day}))"
+}
+
+tag_is_resumable() {
+  local tag="$1"
+  local tag_commit="$2"
+  local tag_parent head_parent
+
+  if [[ "${tag_commit}" == "${GITHUB_SHA}" ]]; then
+    return 0
+  fi
+
+  # A completed release places the catalog commit on top of GITHUB_SHA;
+  # an interrupted run may still have the tag on HEAD^ before moving it.
+  tag_parent="$(git rev-parse --verify --quiet "${tag_commit}^" || true)"
+  head_parent="$(git rev-parse --verify --quiet HEAD^ || true)"
+  if [[ "${tag_parent}" == "${GITHUB_SHA}" &&
+        "$(git log -1 --format=%s "${tag_commit}")" == "chore(release): ${tag}" ]] &&
+     git diff --quiet "${GITHUB_SHA}" "${tag_commit}" -- . \
+        ':(exclude)pluginmaster.json' ":(exclude)${CSPROJ_PATH}" ":(exclude)${CHANGELOG_PATH}" ":(exclude)${CHANGELOG_ZH_PATH}"; then
+    return 0
+  fi
+  if [[ "${tag_commit}" == "${head_parent}" &&
+        "$(git log -1 --format=%s)" == "chore(release): ${tag}" ]] &&
+     git diff --quiet "${tag_commit}" HEAD -- . \
+        ':(exclude)pluginmaster.json' ":(exclude)${CSPROJ_PATH}" ":(exclude)${CHANGELOG_PATH}" ":(exclude)${CHANGELOG_ZH_PATH}"; then
+    return 0
+  fi
+  return 1
+}
+
+prepare_version() {
   if [[ "${GITHUB_REF}" != "refs/heads/master" ]]; then
     echo "::error::Release workflow must be run from the 'master' branch (got '${GITHUB_REF}')."
     exit 1
   fi
 
-  local version tag tag_commit tag_parent head_parent published_raw published_version="" cmp
-  if ! version="$(normalize_version "${INPUT_VERSION}")"; then
-    echo "::error::Version '${INPUT_VERSION}' is not a valid numeric version (expected e.g. 0.1.1 or 0.1.1.0, each part <= 65534)."
+  local release_date day_version current_version current_year current_day current_seq previous_tag sequence
+  local version tag tag_commit="" published_raw published_version="" cmp
+
+  release_date="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
+  day_version="$(date_version "${release_date}")"
+
+  current_version="$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' "${CSPROJ_PATH}")"
+  current_version="${current_version//[[:space:]]/}"
+  if ! normalize_version "${current_version}" >/dev/null; then
+    echo "::error::Current <Version> '${current_version}' in ${CSPROJ_PATH} is not a valid numeric version."
     exit 1
   fi
+
+  IFS='.' read -r current_year current_day current_seq _ <<< "$(normalize_version "${current_version}")"
+  previous_tag="$(git tag --list "v${current_version}")"
+
+  sequence=0
+  if [[ -n "${previous_tag}" && "${current_year}.${current_day}" == "${day_version}" ]]; then
+    sequence=$((10#${current_seq} + 1))
+  fi
+
+  version="${day_version}.${sequence}"
+  tag="v${version}"
+  while tag_commit="$(git rev-parse --verify --quiet "refs/tags/${tag}^{commit}")"; do
+    if tag_is_resumable "${tag}" "${tag_commit}"; then
+      break
+    fi
+    sequence=$((sequence + 1))
+    version="${day_version}.${sequence}"
+    tag="v${version}"
+  done
+  echo "Resolved date version ${version} (${release_date}, Asia/Shanghai) from current version ${current_version}."
 
   if [[ -f pluginmaster.json ]]; then
     published_raw="$(python3 -c 'import json, sys
@@ -66,36 +135,15 @@ for item in data:
         break
 ' pluginmaster.json)"
     if [[ -n "${published_raw}" ]]; then
-      if ! published_version="$(normalize_version "${published_raw}")"; then
+      if ! normalize_version "${published_raw}" >/dev/null; then
         echo "::error::Published AssemblyVersion '${published_raw}' in pluginmaster.json is invalid."
         exit 1
       fi
+      published_version="${published_raw}"
     fi
   fi
 
-  tag="v${version}"
-  if tag_commit="$(git rev-parse --verify --quiet "refs/tags/${tag}^{commit}")"; then
-    if [[ "${tag_commit}" != "${GITHUB_SHA}" ]]; then
-      # A completed release places the catalog commit on top of GITHUB_SHA;
-      # an interrupted run may still have the tag on HEAD^ before moving it.
-      tag_parent="$(git rev-parse --verify --quiet "${tag_commit}^" || true)"
-      head_parent="$(git rev-parse --verify --quiet HEAD^ || true)"
-      if [[ "${tag_parent}" == "${GITHUB_SHA}" &&
-            "$(git log -1 --format=%s "${tag_commit}")" == "chore(release): ${tag}" ]] &&
-         git diff --quiet "${GITHUB_SHA}" "${tag_commit}" -- . \
-            ':(exclude)pluginmaster.json' ":(exclude)${CSPROJ_PATH}" ":(exclude)${CHANGELOG_PATH}" ":(exclude)${CHANGELOG_ZH_PATH}"; then
-        :
-      elif [[ "${tag_commit}" == "${head_parent}" &&
-              "$(git log -1 --format=%s)" == "chore(release): ${tag}" ]] &&
-           git diff --quiet "${tag_commit}" HEAD -- . \
-              ':(exclude)pluginmaster.json' ":(exclude)${CSPROJ_PATH}" ":(exclude)${CHANGELOG_PATH}" ":(exclude)${CHANGELOG_ZH_PATH}"; then
-        :
-      else
-        echo "::error::Tag '${tag}' already points to a different source commit (${tag_commit})."
-        exit 1
-      fi
-    fi
-
+  if [[ -n "${tag_commit}" ]]; then
     if [[ -n "${published_version}" ]]; then
       cmp="$(compare_versions "${version}" "${published_version}")"
       if (( cmp < 0 )); then
@@ -107,7 +155,7 @@ for item in data:
     if [[ -n "${published_version}" ]]; then
       cmp="$(compare_versions "${version}" "${published_version}")"
       if (( cmp <= 0 )); then
-        echo "::error::New release version '${version}' must be greater than the published catalog version '${published_version}'."
+        echo "::error::New date version '${version}' must be greater than the published catalog version '${published_version}'."
         exit 1
       fi
     fi
@@ -117,6 +165,7 @@ for item in data:
 
   echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
   echo "version=${version}" >> "${GITHUB_OUTPUT}"
+  echo "release_date=${release_date}" >> "${GITHUB_OUTPUT}"
 }
 
 check_release_asset() {
@@ -285,7 +334,7 @@ finalize_release() {
   git config user.name "github-actions[bot]"
   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-  release_date="$(date -u -d "${published_at}" +%Y-%m-%d)"
+  release_date="${RELEASE_DATE:-$(TZ=Asia/Shanghai date -d "${published_at}" +%Y-%m-%d)}"
   python3 "${TOOLS_PY}" roll-changelogs "${TAG}" "${release_date}" "https://github.com/${GITHUB_REPOSITORY}" "${CHANGELOG_PATH}" "${CHANGELOG_ZH_PATH}"
 
   cp "${catalog}" pluginmaster.json
@@ -297,14 +346,14 @@ finalize_release() {
 }
 
 case "${1:-}" in
-  validate-version) validate_version ;;
+  prepare-version) prepare_version ;;
   prepare-release) prepare_release ;;
   download-dalamud) download_dalamud ;;
   build-release) build_release ;;
   publish-release) publish_release ;;
   finalize-release) finalize_release ;;
   *)
-    echo "Usage: $0 {validate-version|prepare-release|download-dalamud|build-release|publish-release|finalize-release}" >&2
+    echo "Usage: $0 {prepare-version|prepare-release|download-dalamud|build-release|publish-release|finalize-release}" >&2
     exit 2
     ;;
 esac

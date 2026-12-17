@@ -2,11 +2,6 @@ name: Release
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Release version (e.g. 1.2.3.16 or v1.2.3.16)'
-        required: true
-        type: string
 
 permissions:
   contents: write
@@ -30,12 +25,10 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      - name: Validate release branch and version
+      - name: Resolve date version and release tag
         id: version
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
         shell: bash
-        run: bash .github/scripts/release.sh validate-version
+        run: bash .github/scripts/release.sh prepare-version
 
       - name: Prepare or resume GitHub Release
         id: release
@@ -84,6 +77,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_DATE: ${{ steps.version.outputs.release_date }}
           UPLOAD_LATEST: ${{ steps.release.outputs.upload_latest }}
         shell: bash
         run: bash .github/scripts/release.sh finalize-release
