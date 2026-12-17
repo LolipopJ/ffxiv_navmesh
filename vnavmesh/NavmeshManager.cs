@@ -163,7 +163,7 @@ public sealed class NavmeshManager : IDisposable
 
 	private static bool InCutscene => Service.Condition[ConditionFlag.WatchingCutscene] || Service.Condition[ConditionFlag.OccupiedInCutSceneEvent];
 
-	public Task<List<Waypoint>> QueryPath(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0)
+	public Task<List<Waypoint>> QueryPath(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false)
 	{
 		if (_currentCTS == null)
 			throw new Exception($"Can't initiate query - navmesh is not loaded");
@@ -184,10 +184,15 @@ public sealed class NavmeshManager : IDisposable
 				Log($"Executing pathfind from {from} to {to}");
 				if (flying)
 					return Query.PathfindVolume(from, to, UseRaycasts, UseStringPulling, combined.Token, avoidCenter, avoidRadius);
+				var costNoiseStrength = allowPerturbation && Service.Config.EnableGroundCostNoise ? Service.Config.GroundCostNoiseStrength : 0f;
+				var costNoiseSeed = costNoiseStrength > 0f ? Random.Shared.Next() : 0;
 				// same fast-path as volume: don't pay for avoid filtering when the straight line never enters
 				IDtQueryFilter? filter = avoidRadius > 0 && avoidCenter is { } center && NavmeshQuery.SegmentEntersAvoid(from, to, center, avoidRadius)
-					? new NavmeshQuery.AvoidRadiusFilter(center, avoidRadius) : null;
-				return Query.PathfindMesh(from, to, UseRaycasts, UseStringPulling, range, combined.Token, filter);
+					? new NavmeshQuery.AvoidRadiusFilter(center, avoidRadius, costNoiseSeed, costNoiseStrength)
+					: costNoiseStrength > 0f
+						? new NavmeshQuery.TeleportAwareFilter(costNoiseSeed, costNoiseStrength)
+						: null;
+				return Query.PathfindMesh(from, to, UseRaycasts, UseStringPulling, range, combined.Token, filter, allowPerturbation: allowPerturbation);
 			}, combined.Token);
 			Log($"Pathfinding done: {path.Count} waypoints");
 			return path;

@@ -20,6 +20,11 @@ public class FollowPath : IDisposable
 	public float Tolerance = 0.25f;
 	public float DestinationTolerance = 0;
 	public List<Waypoint> Waypoints = [];
+	public int PathGeneration { get; private set; }
+	public bool ReplanEligible { get; private set; }
+	public bool IsInSpecialPath =>
+		(Waypoints.Count > 0 && Waypoints[0].Type is Navmesh.AreaId.ClientPath or Navmesh.AreaId.ClientPathEnd or Navmesh.AreaId.Warp)
+		|| Service.Condition.Any(ConditionFlag.Jumping61, ConditionFlag.Unknown101);
 
 	private IDalamudPluginInterface _dalamud;
 	private NavmeshManager _manager;
@@ -64,6 +69,7 @@ public class FollowPath : IDisposable
 		if (player == null)
 			return;
 
+		bool hadWaypoints = Waypoints.Count > 0;
 		while (Waypoints.Count > 0)
 		{
 			var (a, iid) = Waypoints[0];
@@ -100,6 +106,11 @@ public class FollowPath : IDisposable
 
 		if (Waypoints.Count == 0)
 		{
+			if (hadWaypoints)
+			{
+				++PathGeneration;
+				ReplanEligible = false;
+			}
 			posPreviousFrame = player.Position;
 			_movement.Enabled = _camera.Enabled = false;
 			_camera.SpeedH = _camera.SpeedV = default;
@@ -199,6 +210,8 @@ public class FollowPath : IDisposable
 
 	public void Stop()
 	{
+		++PathGeneration;
+		ReplanEligible = false;
 		UpdateSharedState(false);
 		_millisecondsWithNoSignificantMovement = 0;
 		Waypoints.Clear();
@@ -217,16 +230,55 @@ public class FollowPath : IDisposable
 		}
 	}
 
-	public void Move(List<Waypoint> waypoints, bool ignoreDeltaY, float destTolerance = 0)
+	public void Move(List<Waypoint> waypoints, bool ignoreDeltaY, float destTolerance = 0, bool replanEligible = false)
 	{
+		++PathGeneration;
+		ReplanEligible = replanEligible;
 		UpdateSharedState(true);
 		Waypoints = waypoints;
 		IgnoreDeltaY = ignoreDeltaY;
 		DestinationTolerance = destTolerance;
 	}
 
+	// Seamlessly swaps waypoints without clearing Path.IsRunning or bumping PathGeneration
+	public bool ReplaceWaypoints(List<Waypoint> waypoints, int expectedGeneration)
+	{
+		if (expectedGeneration != PathGeneration || Waypoints.Count == 0 || waypoints.Count == 0 || IsInSpecialPath)
+			return false;
+
+		var player = Service.ObjectTable.LocalPlayer;
+		if (player != null)
+		{
+			// Drop leading waypoint(s) already behind the player from async query latency to avoid brief snap-back
+			while (waypoints.Count > 1 && waypoints[0].Type == Navmesh.AreaId.Default)
+			{
+				var a = waypoints[0].Position;
+				var b = waypoints[1].Position;
+				var p = player.Position;
+				if (IgnoreDeltaY)
+				{
+					a.Y = 0;
+					b.Y = 0;
+					p.Y = 0;
+				}
+				var ab = b - a;
+				var ap = p - a;
+				if (ap.LengthSquared() <= 25f && Vector3.Dot(ap, ab) >= 0f)
+					waypoints.RemoveAt(0);
+				else
+					break;
+			}
+		}
+
+		Waypoints = waypoints;
+		UpdateSharedState(true);
+		return true;
+	}
+
 	private void OnNavmeshChanged(Navmesh? navmesh, NavmeshQuery? query)
 	{
+		++PathGeneration;
+		ReplanEligible = false;
 		UpdateSharedState(false);
 		Waypoints.Clear();
 	}

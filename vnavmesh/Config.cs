@@ -24,6 +24,14 @@ public class Config
     public int StuckTimeoutMs = 500;
     public bool RetryOnStuck = true;
     public float RandomnessMultiplier = 1f;
+    public bool EnableRandomReplan = false;
+    public int ReplanMinMs = 1500;
+    public int ReplanMaxMs = 6000;
+    public bool ReplanTakeOverManualPath = false;
+    public bool EnableGroundCostNoise = false;
+    public float GroundCostNoiseStrength = 0.6f;
+    public bool EnableGroundWaypointOffset = false;
+    public float GroundWaypointOffsetRadius = 2.5f;
     public int BuildMaxCores = 1;
     public bool UseCustomNavmeshSettings = false;
     public bool PreserveTerritoryCustomizations = true;
@@ -102,6 +110,64 @@ public class Config
         ImGui.SetNextItemWidth(200);
         if (ImGui.SliderFloat("Randomness Multiplier", ref RandomnessMultiplier, 0f, 1.0f, "%.2f"))
             NotifyModified();
+        ImGuiComponents.HelpMarker("Controls random cost weighting during flying (voxel) pathfinding.");
+
+        ImGui.Separator();
+        if (ImGui.Checkbox("Enable periodic random replanning", ref EnableRandomReplan))
+            NotifyModified();
+        ImGuiComponents.HelpMarker("Periodically recalculates the path to the same destination in the background and seamlessly swaps waypoints without stopping movement or interrupting Path.IsRunning.");
+
+        if (EnableRandomReplan)
+        {
+            using (ImRaii.PushIndent())
+            {
+                ImGui.SetNextItemWidth(200);
+                if (ImGui.SliderInt("Replan min interval (ms)", ref ReplanMinMs, 500, 30_000))
+                {
+                    if (ReplanMaxMs < ReplanMinMs)
+                        ReplanMaxMs = ReplanMinMs;
+                    NotifyModified();
+                }
+                ImGui.SetNextItemWidth(200);
+                if (ImGui.SliderInt("Replan max interval (ms)", ref ReplanMaxMs, 500, 30_000))
+                {
+                    if (ReplanMinMs > ReplanMaxMs)
+                        ReplanMinMs = ReplanMaxMs;
+                    NotifyModified();
+                }
+                if (ImGui.Checkbox("Also replan manual Path.MoveTo routes", ref ReplanTakeOverManualPath))
+                    NotifyModified();
+                ImGuiComponents.HelpMarker("By default only SimpleMove and /vnav routes are replanned. Enable this to also replan custom waypoint lists passed via Path.MoveTo.");
+            }
+        }
+
+        if (ImGui.Checkbox("Ground perturbation: polygon edge cost randomization (Scheme A)", ref EnableGroundCostNoise))
+            NotifyModified();
+        ImGuiComponents.HelpMarker("Adds deterministic per-query random cost fluctuation to ground navmesh polygons so each pathfind/replan picks slightly varied corridors.");
+
+        if (EnableGroundCostNoise)
+        {
+            using (ImRaii.PushIndent())
+            {
+                ImGui.SetNextItemWidth(200);
+                if (ImGui.SliderFloat("Polygon cost noise strength", ref GroundCostNoiseStrength, 0.05f, 3.0f, "%.2f"))
+                    NotifyModified();
+            }
+        }
+
+        if (ImGui.Checkbox("Ground perturbation: intermediate waypoint offset (Scheme B)", ref EnableGroundWaypointOffset))
+            NotifyModified();
+        ImGuiComponents.HelpMarker("Samples a valid nearby navmesh relay point ahead on the current ground path before continuing to the exact destination.");
+
+        if (EnableGroundWaypointOffset)
+        {
+            using (ImRaii.PushIndent())
+            {
+                ImGui.SetNextItemWidth(200);
+                if (ImGui.SliderFloat("Waypoint offset radius (yalms)", ref GroundWaypointOffsetRadius, 0.5f, 6.0f, "%.2f"))
+                    NotifyModified();
+            }
+        }
 
         ImGui.Separator();
         if (ImGui.Checkbox("Use custom navmesh properties permanently", ref UseCustomNavmeshSettings))
@@ -192,11 +258,20 @@ public class Config
             }
             CustomNavmeshSettings ??= new NavmeshSettings();
             CustomNavmeshSettings.Sanitize();
+            SanitizeRandomizationSettings();
         }
         catch (Exception e)
         {
             Service.Log.Error($"Failed to load config from {file.FullName}: {e}");
         }
+    }
+
+    public void SanitizeRandomizationSettings()
+    {
+        ReplanMinMs = Math.Clamp(ReplanMinMs, 500, 30_000);
+        ReplanMaxMs = Math.Clamp(ReplanMaxMs, ReplanMinMs, 30_000);
+        GroundCostNoiseStrength = Math.Clamp(GroundCostNoiseStrength, 0.05f, 3.0f);
+        GroundWaypointOffsetRadius = Math.Clamp(GroundWaypointOffsetRadius, 0.5f, 6.0f);
     }
 
     private static JObject ConvertConfig(JObject payload, int version)
