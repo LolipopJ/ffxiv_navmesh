@@ -6,6 +6,7 @@ using Dalamud.Plugin.Services;
 using Navmesh.Localization;
 using Navmesh.Movement;
 using System;
+using System.Globalization;
 using System.IO;
 using System.Numerics;
 using System.Reflection;
@@ -138,13 +139,13 @@ public sealed class Plugin : IDalamudPlugin
     private void OnCommand(string command, string arguments)
     {
         Service.Log.Debug($"cmd: '{command}', args: '{arguments}'");
-        if (arguments.Length == 0)
+        var args = arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (args.Length == 0)
         {
             _wndMain.IsOpen ^= true;
             return;
         }
 
-        var args = arguments.Split(' ');
         switch (args[0])
         {
             case "reload":
@@ -163,8 +164,7 @@ public sealed class Plugin : IDalamudPlugin
                 MoveToCommand(args, false, false);
                 break;
             case "movedir":
-                if (args.Length > 3)
-                    MoveToCommand(args, true, false);
+                MoveToCommand(args, true, false);
                 break;
             case "movetarget":
                 var moveTarget = Service.TargetManager.Target;
@@ -178,8 +178,7 @@ public sealed class Plugin : IDalamudPlugin
                 MoveToCommand(args, false, true);
                 break;
             case "flydir":
-                if (args.Length > 3)
-                    MoveToCommand(args, true, true);
+                MoveToCommand(args, true, true);
                 break;
             case "flytarget":
                 var flyTarget = Service.TargetManager.Target;
@@ -213,12 +212,18 @@ public sealed class Plugin : IDalamudPlugin
 
     private void MoveToCommand(string[] args, bool relativeToPlayer, bool fly)
     {
+        static bool TryCoordinate(string arg, out float value) =>
+            float.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value);
+
+        if (args.Length != 4 || !TryCoordinate(args[1], out var x) || !TryCoordinate(args[2], out var y) || !TryCoordinate(args[3], out var z))
+        {
+            Service.ChatGui.Print(Loc.Format("cmd.coordinates.usage", args[0]));
+            return;
+        }
+
         var originActor = relativeToPlayer ? Service.ObjectTable.LocalPlayer : null;
         var origin = originActor?.Position ?? new();
-        var offset = new Vector3(
-            float.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture),
-            float.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture),
-            float.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture));
+        var offset = new Vector3(x, y, z);
         _asyncMove.MoveTo(origin + offset, fly);
     }
 

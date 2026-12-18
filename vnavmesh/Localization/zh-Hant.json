@@ -103,6 +103,7 @@
   "chat.cleared_cache_rebuilding": "已清除 {0} 個快取的導航網格檔案。正在重建目前區域...",
   "chat.bitmap_exported": "點陣圖已匯出：{0}",
   "chat.bitmap_export_failed": "匯出點陣圖到 {0} 失敗：{1}",
+  "cmd.coordinates.usage": "用法：/vnav {0} <X> <Y> <Z>",
   "cmd.help": "開啟除錯與設定視窗。\n/vnav moveto <X> <Y> <Z> → 移動到指定世界座標\n/vnav movedir <X> <Y> <Z> → 相對角色朝向移動指定距離\n/vnav movetarget → 移動到目前目標位置\n/vnav moveflag → 移動到地圖旗幟位置\n/vnav flyto <X> <Y> <Z> → 飛行到指定世界座標\n/vnav flydir <X> <Y> <Z> → 相對角色朝向飛行指定距離\n/vnav flytarget → 飛行到目前目標位置\n/vnav flyflag → 飛行到地圖旗幟位置\n/vnav stop → 停止所有移動\n/vnav reload → 從快取重新載入目前區域導航網格\n/vnav rebuild → 從頭重新建置目前區域導航網格\n/vnav rebuildall → 清除所有快取的導航網格並重建目前區域\n/vnav cancel → 中斷目前導航網格建置（保留已完成進度以便續建）\n/vnav aligncamera → 切換鏡頭自動朝向移動方向\n/vnav aligncamera true|yes|enable → 啟用鏡頭自動朝向移動方向\n/vnav aligncamera false|no|disable → 停用鏡頭自動朝向移動方向\n/vnav dtr → 切換 DTR 狀態列顯示\n/vnav collider → 切換碰撞體除錯視覺化",
   "settings.cell_size": "光柵化：單元尺寸 (Cell Size, #cs)",
   "settings.cell_size.help": "掃描地面地形時，每個水平小格子的邊長（單位：星碼），可理解為「地面地圖的像素精度」。\n修改後會自動微調到合適數值，確保相鄰區塊無縫銜接。\n[預設: 0.25 | 範圍: 0.1–1.0]\n• 調小：地形更精細，窄門、窄橋更容易通行，但建置耗時與記憶體佔用會大幅暴漲。\n• 調大：建置很快、省記憶體，但窄通道與複雜障礙可能被糊成「無法通過」或導致撞牆。",

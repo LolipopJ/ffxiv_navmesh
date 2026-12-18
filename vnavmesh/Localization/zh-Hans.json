@@ -103,6 +103,7 @@
   "chat.cleared_cache_rebuilding": "已清除 {0} 个缓存的导航网格文件。正在重建当前区域...",
   "chat.bitmap_exported": "位图已导出：{0}",
   "chat.bitmap_export_failed": "导出位图到 {0} 失败：{1}",
+  "cmd.coordinates.usage": "用法：/vnav {0} <X> <Y> <Z>",
   "cmd.help": "打开调试与配置窗口。\n/vnav moveto <X> <Y> <Z> → 移动到指定世界坐标\n/vnav movedir <X> <Y> <Z> → 相对角色朝向移动指定距离\n/vnav movetarget → 移动到当前目标位置\n/vnav moveflag → 移动到地图旗帜位置\n/vnav flyto <X> <Y> <Z> → 飞行到指定世界坐标\n/vnav flydir <X> <Y> <Z> → 相对角色朝向飞行指定距离\n/vnav flytarget → 飞行到当前目标位置\n/vnav flyflag → 飞行到地图旗帜位置\n/vnav stop → 停止所有移动\n/vnav reload → 从缓存重新加载当前区域导航网格\n/vnav rebuild → 从头重新构建当前区域导航网格\n/vnav rebuildall → 清除所有缓存的导航网格并重建当前区域\n/vnav cancel → 中断当前导航网格构建（保留已完成进度以便续建）\n/vnav aligncamera → 切换镜头自动朝向移动方向\n/vnav aligncamera true|yes|enable → 启用镜头自动朝向移动方向\n/vnav aligncamera false|no|disable → 禁用镜头自动朝向移动方向\n/vnav dtr → 切换 DTR 状态栏显示\n/vnav collider → 切换碰撞体调试可视化",
   "settings.cell_size": "光栅化：单元尺寸 (Cell Size, #cs)",
   "settings.cell_size.help": "扫描地面地形时，每个水平小格子的边长（单位：星码），可理解为“地面地图的像素精度”。\n修改后会自动微调到合适数值，保证相邻区块无缝衔接。\n[默认: 0.25 | 范围: 0.1–1.0]\n• 调小：地形更精细，窄门、窄桥更容易通行，但建图耗时和内存占用会大幅暴涨。\n• 调大：建图很快、省内存，但窄通道和复杂障碍可能被糊成“无法通过”或导致撞墙。",

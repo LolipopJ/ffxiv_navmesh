@@ -8,6 +8,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- The four coordinate commands show usage unless given exactly three finite numbers.
 - Pausing movement prevents automatic takeoff and keeps the route from timing out as stuck.
 
 ## [v2026.1218.0] - 2026-12-18
