@@ -350,7 +350,9 @@ public class NavmeshSettings
         DrawConfigPow2IntCombo(ref NumTiles[2], "l3_voxel_count", "settings.l3_voxel_count", "settings.l3_voxel_count.help");
 
         ImGui.Checkbox($"{Loc.T("settings.generate_edge_climb_links")}###generate_edge_climb_links", ref GenerateEdgeClimbLinks);
+        ImGuiComponents.HelpMarker(Loc.T("settings.generate_edge_climb_links.help"));
         ImGui.Checkbox($"{Loc.T("settings.generate_edge_jump_links")}###generate_edge_jump_links", ref GenerateEdgeJumpLinks);
+        ImGuiComponents.HelpMarker(Loc.T("settings.generate_edge_jump_links.help"));
         DrawConfigFloat(ref GroundTolerance, 0, 50, 0.1f, "ground_tolerance", "settings.ground_tolerance", "settings.ground_tolerance.help");
         DrawConfigFloat(ref ClimbDownDistance, 0, 100, 0.1f, "climb_down_distance", "settings.climb_down_distance", "settings.climb_down_distance.help");
         if (DrawConfigFloat(ref ClimbDownMaxHeight, 0, 100, 0.5f, "climb_down_max_height", "settings.climb_down_max_height", "settings.climb_down_max_height.help", sanitize: false))

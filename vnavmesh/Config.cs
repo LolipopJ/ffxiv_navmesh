@@ -119,6 +119,7 @@ public class Config
             ImGui.SetNextItemWidth(200);
             if (ImGui.SliderFloat($"{Loc.T("config.align_camera_height")}###align_camera_height", ref AlignCameraHeight, -75, 75))
                 NotifyModified();
+            ImGuiComponents.HelpMarker(Loc.T("config.align_camera_height.help"));
         }
         if (ImGui.Checkbox($"{Loc.T("config.show_waypoints")}###show_waypoints", ref ShowWaypoints))
             NotifyModified();
@@ -180,6 +181,7 @@ public class Config
                                 ReplanMaxMs = ReplanMinMs;
                             NotifyModified();
                         }
+                        ImGuiComponents.HelpMarker(Loc.T("config.replan_min_ms.help"));
                         ImGui.SetNextItemWidth(200);
                         if (ImGui.SliderInt($"{Loc.T("config.replan_max_ms")}###replan_max_ms", ref ReplanMaxMs, 500, 30_000))
                         {
@@ -187,6 +189,7 @@ public class Config
                                 ReplanMinMs = ReplanMaxMs;
                             NotifyModified();
                         }
+                        ImGuiComponents.HelpMarker(Loc.T("config.replan_max_ms.help"));
                         if (ImGui.Checkbox($"{Loc.T("config.replan_take_over_manual")}###replan_take_over_manual", ref ReplanTakeOverManualPath))
                             NotifyModified();
                         ImGuiComponents.HelpMarker(Loc.T("config.replan_take_over_manual.help"));
