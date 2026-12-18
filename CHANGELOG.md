@@ -8,6 +8,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- Normal builds release intermediate tile data earlier. Custom debug builds still keep it for inspection.
 - Reloading resumes a newer interrupted rebuild even when a complete older mesh is cached.
 - Recorded seed points persist across restarts. Failed saves show an error and keep the previous file.
 - Unloading the plugin no longer blocks on pending movement requests.

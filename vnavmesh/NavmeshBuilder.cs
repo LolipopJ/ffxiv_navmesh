@@ -91,10 +91,10 @@ public class NavmeshBuilder
 
     // Build all remaining tiles concurrently (skipping tiles already present in checkpoint) and merge in deterministic (z, x) order.
     // Waits for all in-flight workers to exit before returning on cancellation so checkpoint streams can be closed safely.
-    public List<RcBuilderResult> BuildTiles(Action? onTileFinished = null, CancellationToken cancel = default, NavmeshCheckpoint? checkpoint = null)
+    public void BuildTiles(Action? onTileFinished = null, CancellationToken cancel = default, NavmeshCheckpoint? checkpoint = null, RcBuilderResult?[,]? intermediates = null)
     {
         var tasks = new List<Task>();
-        var builtTiles = new (DtMeshData? Mesh, VoxelMap? Volume, RcBuilderResult? Result)[NumTilesX, NumTilesZ];
+        var builtTiles = new (DtMeshData? Mesh, VoxelMap? Volume)[NumTilesX, NumTilesZ];
 
         int threadCount;
 
@@ -124,7 +124,7 @@ public class NavmeshBuilder
                     try
                     {
                         cancel.ThrowIfCancellationRequested();
-                        var (tile, vox, rc) = BuildTile(x0, z0, cancel);
+                        var (tile, vox) = BuildTile(x0, z0, cancel, intermediates);
                         cancel.ThrowIfCancellationRequested();
 
                         VoxelMap? thisVolume = null;
@@ -136,7 +136,7 @@ public class NavmeshBuilder
 
                         cancel.ThrowIfCancellationRequested();
                         checkpoint?.RecordTile(x0, z0, tile, thisVolume);
-                        builtTiles[x0, z0] = (tile, thisVolume, rc);
+                        builtTiles[x0, z0] = (tile, thisVolume);
                         onTileFinished?.Invoke();
                     }
                     finally
@@ -162,7 +162,6 @@ public class NavmeshBuilder
 
         cancel.ThrowIfCancellationRequested();
 
-        var results = new List<RcBuilderResult>();
         for (var z = 0; z < NumTilesZ; z++)
         {
             for (var x = 0; x < NumTilesX; x++)
@@ -184,12 +183,8 @@ public class NavmeshBuilder
                     Navmesh.Mesh.AddTile(tile, 0, 0);
                 if (Navmesh.Volume != null && vox != null)
                     MergeTile(Navmesh.Volume, x, z, vox);
-                if (builtTiles[x, z].Result is { } result)
-                    results.Add(result);
             }
         }
-
-        return results;
     }
 
     private static void MergeTile(VoxelMap parent, int x, int z, VoxelMap child)
@@ -211,7 +206,7 @@ public class NavmeshBuilder
     }
 
     // this can be called concurrently; returns intermediate data that can be discarded if not used
-    public (DtMeshData?, Voxelizer?, RcBuilderResult) BuildTile(int x, int z, CancellationToken cancel = default)
+    private (DtMeshData?, Voxelizer?) BuildTile(int x, int z, CancellationToken cancel, RcBuilderResult?[,]? intermediates)
     {
         cancel.ThrowIfCancellationRequested();
         var timer = Timer.Create();
@@ -407,6 +402,8 @@ public class NavmeshBuilder
         var navmeshData = DtNavMeshBuilder.CreateNavMeshData(navmeshConfig);
 
         Service.Log.Debug($"built navmesh tile {x}x{z} in {timer.Value().TotalMilliseconds}ms");
-        return (navmeshData, vox, builderResult);
+        if (intermediates != null)
+            intermediates[x, z] = builderResult;
+        return (navmeshData, vox);
     }
 }

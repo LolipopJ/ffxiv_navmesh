@@ -129,14 +129,8 @@ class DebugNavmeshCustom : IDisposable
 				var intermediates = new IntermediateData(builder.NumTilesX, builder.NumTilesZ);
 				if (includeTiles)
 				{
-					foreach (var result in builder.BuildTiles(() => ct.ThrowIfCancellationRequested(), ct))
-					{
-						ct.ThrowIfCancellationRequested();
-						intermediates.Tiles[result.tileX, result.tileZ] = result;
-					}
-
-					//int x = 9, z = 15;
-					//intermediates.Tiles[x, z] = builder.BuildTile(x, z);
+					builder.BuildTiles(cancel: ct, intermediates: intermediates.Tiles);
+					ct.ThrowIfCancellationRequested();
 					Service.Log.Debug("running customization code");
 					customization.CustomizeMesh(builder.Navmesh, [.. scene.FestivalLayers]);
 				}
