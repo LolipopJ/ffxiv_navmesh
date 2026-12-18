@@ -68,7 +68,7 @@ class DebugNavmeshCustom : IDisposable
 			}
 		}
 
-		private sealed record BuildResult(SceneDefinition Scene, NavmeshBuilder Builder, NavmeshQuery Query, IntermediateData Intermediates, bool AppliedToRuntime);
+		private sealed record BuildResult(SceneDefinition Scene, NavmeshBuilder Builder, NavmeshQuery Query, IntermediateData Intermediates);
 
 		private CancellationTokenSource? _cts;
 		private Task<BuildResult>? _task;
@@ -84,7 +84,7 @@ class DebugNavmeshCustom : IDisposable
 		public DtNavMeshQuery? MeshQuery => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Query.MeshQuery : null;
 		public VoxelMap? Volume => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Builder.Navmesh.Volume : null;
 		public VoxelPathfind? VolumeQuery => _task != null && _task.IsCompletedSuccessfully ? _task.Result.Query.VolumeQuery : null;
-		public bool AppliedToRuntime => _task != null && _task.IsCompletedSuccessfully && _task.Result.AppliedToRuntime;
+		public bool AppliedToRuntime => _task != null && _task.IsCompletedSuccessfully && _manager.IsReady && _manager.Navmesh == _task.Result.Builder.Navmesh;
 
 		public void Dispose()
 		{
@@ -96,13 +96,14 @@ class DebugNavmeshCustom : IDisposable
 		{
 			Clear();
 			Service.Log.Debug("[navmesh] extract from scene");
+			var zone = _manager.CaptureZone();
 			var scene = new SceneDefinition();
 			scene.FillFromActiveLayout();
 			Service.Log.Debug("[navmesh] schedule async build");
 			var cts = new CancellationTokenSource();
 			_cts = cts;
 			var ct = cts.Token;
-			_task = Task.Run(() => BuildNavmesh(scene, settings, includeTiles, applyToRuntime, ct), ct);
+			_task = Task.Run(() => BuildNavmesh(scene, zone, settings, includeTiles, applyToRuntime, ct), ct);
 		}
 
 		public void Clear()
@@ -116,7 +117,7 @@ class DebugNavmeshCustom : IDisposable
 			_task = null;
 		}
 
-		private async Task<BuildResult> BuildNavmesh(SceneDefinition scene, NavmeshCustomization customization, bool includeTiles, bool applyToRuntime, CancellationToken ct)
+		private async Task<BuildResult> BuildNavmesh(SceneDefinition scene, (string Key, int Generation) zone, NavmeshCustomization customization, bool includeTiles, bool applyToRuntime, CancellationToken ct)
 		{
 			try
 			{
@@ -143,16 +144,15 @@ class DebugNavmeshCustom : IDisposable
 				ct.ThrowIfCancellationRequested();
 				var query = new NavmeshQuery(builder.Navmesh);
 				Service.Log.Debug($"navmesh build time: {timer.Value().TotalMilliseconds}ms");
-				var applied = includeTiles && applyToRuntime;
-				if (applied)
+				if (includeTiles && applyToRuntime)
 				{
 					await Service.Framework.Run(() =>
 					{
 						if (!_disposed && !ct.IsCancellationRequested)
-							_manager.ReplaceMesh(builder.Navmesh);
+							_manager.ReplaceMesh(builder.Navmesh, zone);
 					}, ct);
 				}
-				return new BuildResult(scene, builder, query, intermediates, applied);
+				return new BuildResult(scene, builder, query, intermediates);
 			}
 			catch (OperationCanceledException)
 			{

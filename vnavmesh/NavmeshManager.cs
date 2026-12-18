@@ -94,9 +94,23 @@ public sealed class NavmeshManager : IDisposable
 		ClearState();
 	}
 
+	private string _observedKey = "";
+	private int _loadGeneration;
+
+	internal (string Key, int Generation) CaptureZone()
+	{
+		var key = GetCurrentKey();
+		if (_observedKey != key)
+		{
+			_observedKey = key;
+			++_loadGeneration;
+		}
+		return (key, _loadGeneration);
+	}
+
 	public void Update()
 	{
-		var curKey = GetCurrentKey();
+		var curKey = CaptureZone().Key;
 		if (curKey != CurrentKey)
 		{
 			// navmesh needs to be reloaded
@@ -236,18 +250,19 @@ public sealed class NavmeshManager : IDisposable
 		return deleted;
 	}
 
-	internal void ReplaceMesh(Navmesh mesh)
+	internal void ReplaceMesh(Navmesh mesh, (string Key, int Generation) zone)
 	{
-		if (_disposed)
+		if (_disposed || zone.Key.Length == 0 || zone != CaptureZone())
 			return;
 
 		_isBuildCancelled = false;
 		ClearState();
+		CurrentKey = zone.Key;
 		var cts = _currentCTS = new();
 		_queryCTS = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
 		ExecuteWhenIdle(() =>
 		{
-			if (_disposed || cts.IsCancellationRequested)
+			if (_disposed || cts.IsCancellationRequested || GetCurrentKey() != zone.Key)
 				return;
 			Navmesh = mesh;
 			Query = new(Navmesh);
@@ -449,7 +464,7 @@ public sealed class NavmeshManager : IDisposable
 
 		var sgs = LayoutUtils.GetZoneSharedGroupsEnabled(filter != null ? filter->TerritoryTypeId : layout->TerritoryTypeId);
 
-		return $"{terrRow?.Bg}//{filterKey:X}//{LayoutUtils.FestivalsString(layout->ActiveFestivals)}//{string.Join('.', sgs)}";
+		return $"{terrRow?.RowId}//{terrRow?.Bg}//{filterKey:X}//{LayoutUtils.FestivalsString(layout->ActiveFestivals)}//{string.Join('.', sgs)}";
 	}
 
 	internal static unsafe string GetCacheKey(SceneDefinition scene)
@@ -468,6 +483,7 @@ public sealed class NavmeshManager : IDisposable
 
 	private void ClearState()
 	{
+		++_loadGeneration;
 		if (_currentCTS == null)
 			return; // already cleared
 
