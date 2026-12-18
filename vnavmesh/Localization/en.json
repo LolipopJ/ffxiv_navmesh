@@ -184,6 +184,7 @@
   "debug.manager.current_target": "Current target: {0}",
   "debug.manager.export_bitmap": "Export bitmap",
   "debug.manager.export_bitmap_path": "Bitmap path",
+  "debug.manager.seed_error": "Could not save seed point: {0}",
   "debug.manager.record_seed": "Record seed point",
   "debug.manager.dump_polygons": "Dump all polygons connected to player (to clipboard)",
   "debug.manager.allow_movement": "Allow movement",

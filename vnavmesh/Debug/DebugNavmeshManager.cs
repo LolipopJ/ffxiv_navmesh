@@ -45,6 +45,18 @@ class DebugNavmeshManager : IDisposable
 		_debugVoxelMap?.Dispose();
 	}
 
+	private static async System.Threading.Tasks.Task RecordSeed(FloodFill seeds, uint zone, Vector3 position)
+	{
+		try
+		{
+			await seeds.AddPointAsync(zone, position);
+		}
+		catch (Exception ex)
+		{
+			Plugin.DuoLog(ex, Loc.Format("debug.manager.seed_error", ex.Message));
+		}
+	}
+
 	public void Draw()
 	{
 		ImGui.TextUnformatted(Loc.Format("debug.manager.tasks", _manager.PathfindInProgress ? 1 : 0, _manager.NumQueuedPathfindRequests));
@@ -75,8 +87,8 @@ class DebugNavmeshManager : IDisposable
 		if (player != null)
 		{
 			ImGui.SameLine();
-			if (ImGui.Button($"{Loc.T("debug.manager.record_seed")}###mgr_record_seed"))
-				FloodFill.Get()?.AddPoint(Service.ClientState.TerritoryType, playerPos);
+			if (ImGui.Button($"{Loc.T("debug.manager.record_seed")}###mgr_record_seed") && FloodFill.Get() is { } seeds)
+				_ = RecordSeed(seeds, Service.ClientState.TerritoryType, playerPos);
 
 			ImGui.SameLine();
 			if (ImGui.Button($"{Loc.T("debug.manager.dump_polygons")}###mgr_dump_polys"))

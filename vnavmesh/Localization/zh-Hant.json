@@ -184,6 +184,7 @@
   "debug.manager.current_target": "目前目標：{0}",
   "debug.manager.export_bitmap": "匯出點陣圖 (Export bitmap)",
   "debug.manager.export_bitmap_path": "點陣圖路徑",
+  "debug.manager.seed_error": "無法儲存種子點：{0}",
   "debug.manager.record_seed": "記錄種子點 (Record seed point)",
   "debug.manager.dump_polygons": "複製玩家連通多邊形到剪貼簿",
   "debug.manager.allow_movement": "允許移動 (Allow movement)",

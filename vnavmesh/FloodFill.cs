@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Numerics;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Seeds = System.Collections.Generic.Dictionary<uint, System.Collections.Generic.List<Navmesh.JsonVec>>;
@@ -21,7 +22,7 @@ public class FloodFill
 {
     private static FloodFill? _instance;
 
-    public Action<uint, Vector3> PointAdded = delegate { };
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
 
     public static readonly string LocalSource;
     public static readonly string RemoteSource = "https://raw.githubusercontent.com/awgil/ffxiv_navmesh/refs/heads/seeds/seeds.json";
@@ -54,18 +55,35 @@ public class FloodFill
         return _instance;
     }
 
-    public void AddPoint(uint zone, Vector3 point)
+    public async Task AddPointAsync(uint zone, Vector3 point)
     {
-        SeedsLocal.TryAdd(zone, []);
-        SeedsLocal[zone].Add(point);
-        PointAdded.Invoke(zone, point);
+        await _saveLock.WaitAsync();
+        try
+        {
+            var snapshot = new SortedDictionary<uint, List<JsonVec>>(SeedsLocal);
+            snapshot[zone] = [.. SeedsLocal.GetValueOrDefault(zone) ?? [], point];
+            await Serialize(snapshot);
+            SeedsLocal[zone] = snapshot[zone];
+        }
+        finally
+        {
+            _saveLock.Release();
+        }
     }
 
-    public async Task Serialize()
+    private static async Task Serialize(SortedDictionary<uint, List<JsonVec>> snapshot)
     {
-        var finfo = new FileInfo(LocalSource);
-        using var st = finfo.Create();
-        await JsonSerializer.SerializeAsync(st, new SortedDictionary<uint, List<JsonVec>>(SeedsLocal), serOpts);
+        var temp = LocalSource + ".tmp";
+        try
+        {
+            using (var stream = File.Create(temp))
+                await JsonSerializer.SerializeAsync(stream, snapshot, serOpts);
+            File.Move(temp, LocalSource, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
     }
 
     private static async Task<FloodFill> Init()

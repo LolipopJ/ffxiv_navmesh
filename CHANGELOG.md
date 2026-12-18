@@ -8,6 +8,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- Recorded seed points persist across restarts. Failed saves show an error and keep the previous file.
 - Unloading the plugin no longer blocks on pending movement requests.
 - Fixed out-of-bounds writes during flight mesh generation. Existing meshes will rebuild on next load.
 - `movedir` and `flydir` now follow the player's facing direction.
