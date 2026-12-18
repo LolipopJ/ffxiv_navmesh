@@ -107,19 +107,15 @@ public sealed class NavmeshCheckpoint : IDisposable
         }
     }
 
-    public static bool TryDelete(FileInfo file)
+    public static void TryDelete(FileInfo file)
     {
-        if (!file.Exists)
-            return false;
         try
         {
-            file.Delete();
-            return true;
+            File.Delete(file.FullName);
         }
         catch (Exception ex)
         {
             Service.Log.Warning($"[NavmeshCheckpoint] Failed to delete '{file.FullName}': {ex.Message}");
-            return false;
         }
     }
 
