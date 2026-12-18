@@ -30,20 +30,7 @@ public class NavmeshQuery
 
 	public class TeleportAwareFilter : IDtQueryFilter
 	{
-		private const float NoiseWavelength = 20f;
 		private readonly DtQueryDefaultFilter _f = new();
-		private readonly int _costNoiseSeed;
-		private readonly float _costNoiseStrength;
-		private readonly float _noiseOffsetX;
-		private readonly float _noiseOffsetZ;
-
-		public TeleportAwareFilter(int costNoiseSeed = 0, float costNoiseStrength = 0f)
-		{
-			_costNoiseSeed = costNoiseSeed;
-			_costNoiseStrength = costNoiseStrength > 0f ? costNoiseStrength : 0f;
-			_noiseOffsetX = HashCell(costNoiseSeed, 17, 31) * 256f;
-			_noiseOffsetZ = HashCell(costNoiseSeed, 53, 97) * 256f;
-		}
 
 		public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile, DtPoly curPoly, long nextRef, DtMeshTile nextTile, DtPoly nextPoly)
 		{
@@ -63,43 +50,7 @@ public class NavmeshQuery
 					_ => costMulti
 				};
 
-			if (_costNoiseStrength > 0f)
-			{
-				var mx = (pa.X + pb.X) * 0.5f;
-				var mz = (pa.Z + pb.Z) * 0.5f;
-				costMulti *= 1f + SpatialCostNoise(mx, mz) * _costNoiseStrength;
-			}
-
 			return cst * costMulti;
-		}
-
-		// Deterministic 2D low-frequency value noise in [0, 1] so adjacent polygons vary smoothly per query
-		private float SpatialCostNoise(float x, float z)
-		{
-			var sx = (x + _noiseOffsetX) / NoiseWavelength;
-			var sz = (z + _noiseOffsetZ) / NoiseWavelength;
-			var ix = (int)MathF.Floor(sx);
-			var iz = (int)MathF.Floor(sz);
-			var fx = sx - ix;
-			var fz = sz - iz;
-			var ux = fx * fx * (3f - 2f * fx);
-			var uz = fz * fz * (3f - 2f * fz);
-			var n00 = HashCell(_costNoiseSeed, ix, iz);
-			var n10 = HashCell(_costNoiseSeed, ix + 1, iz);
-			var n01 = HashCell(_costNoiseSeed, ix, iz + 1);
-			var n11 = HashCell(_costNoiseSeed, ix + 1, iz + 1);
-			var nx0 = n00 + (n10 - n00) * ux;
-			var nx1 = n01 + (n11 - n01) * ux;
-			return nx0 + (nx1 - nx0) * uz;
-		}
-
-		private static float HashCell(int seed, int x, int z)
-		{
-			ulong h = ((ulong)(uint)seed * 0x9E3779B97F4A7C15UL) ^ ((ulong)(uint)x * 0xBF58476D1CE4E5B9UL) ^ ((ulong)(uint)z * 0x94D049BB133111EBUL);
-			h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9UL;
-			h = (h ^ (h >> 27)) * 0x94D049BB133111EBUL;
-			h ^= h >> 31;
-			return (h >> 40) * (1f / (1 << 24));
 		}
 
 		public virtual bool PassFilter(long refs, DtMeshTile tile, DtPoly poly) => true;
@@ -114,7 +65,7 @@ public class NavmeshQuery
 	}
 
 	// rejects any polys that intersect a circle XZ. start/end must be outside or FindPath fails
-	public class AvoidRadiusFilter(Vector3 center, float radius, int costNoiseSeed = 0, float costNoiseStrength = 0f) : TeleportAwareFilter(costNoiseSeed, costNoiseStrength)
+	public class AvoidRadiusFilter(Vector3 center, float radius) : TeleportAwareFilter
 	{
 		private readonly float _cx = center.X;
 		private readonly float _cz = center.Z;
@@ -153,7 +104,7 @@ public class NavmeshQuery
 		}
 	}
 
-	// true if XZ seg passes closer to center than allowed since you may start from inside 
+	// true if XZ seg passes closer to center than allowed since you may start from inside
 	public static bool SegmentEntersAvoid(Vector3 from, Vector3 to, Vector3 center, float radius)
 	{
 		var abx = to.X - from.X;
@@ -200,25 +151,180 @@ public class NavmeshQuery
 			=> (poly.flags & Navmesh.FLAG_UNREACHABLE) == 0 && inner.PassFilter(refs, tile, poly);
 	}
 
-	public List<Waypoint> PathfindMesh(Vector3 from, Vector3 to, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, IDtQueryFilter? filter = null, bool allowPerturbation = false, bool disableAnyAngleForNoise = false, Vector3? avoidCenter = null, float avoidRadius = 0, int preferredSide = 0)
+	private sealed class CorridorPenaltyFilter(IDtQueryFilter inner, HashSet<long> penalizedPolys, float penaltyMultiplier) : IDtQueryFilter
+	{
+		public float GetCost(RcVec3f pa, RcVec3f pb, long prevRef, DtMeshTile prevTile, DtPoly prevPoly, long curRef, DtMeshTile curTile, DtPoly curPoly, long nextRef, DtMeshTile nextTile, DtPoly nextPoly)
+		{
+			var cst = inner.GetCost(pa, pb, prevRef, prevTile, prevPoly, curRef, curTile, curPoly, nextRef, nextTile, nextPoly);
+			if (penalizedPolys.Contains(curRef) || (nextRef != 0 && penalizedPolys.Contains(nextRef)))
+				return cst * penaltyMultiplier;
+			return cst;
+		}
+
+		public bool PassFilter(long refs, DtMeshTile tile, DtPoly poly) => inner.PassFilter(refs, tile, poly);
+	}
+
+	private readonly record struct GroundCandidate(List<Waypoint> Waypoints, List<long> Polys, float Length, HashSet<long> InteriorPolys);
+
+	public List<Waypoint> PathfindMesh(Vector3 from, Vector3 to, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, IDtQueryFilter? filter = null, float routeToleranceRatio = 0f, Vector3? avoidCenter = null, float avoidRadius = 0)
+		=> PathfindGroundRoute(from, to, useRaycast, useStringPulling, range, cancel, filter, routeToleranceRatio, avoidCenter, avoidRadius).Waypoints;
+
+	public MacroRoute PathfindGroundRoute(Vector3 from, Vector3 to, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, IDtQueryFilter? filter = null, float routeToleranceRatio = 0f, Vector3? avoidCenter = null, float avoidRadius = 0)
 	{
 		filter ??= _pathFilter;
-		var effectiveUseRaycast = useRaycast && !disableAnyAngleForNoise;
 		var effectiveTo = to;
 		var effectiveRange = range;
-		var hasGroundRandomization = Service.Config.VarietyFactor > 0f;
-		if (allowPerturbation && hasGroundRandomization && range >= 1.0f && TryJitterGoalWithinTolerance(to, range, filter, avoidCenter, avoidRadius) is { } jitteredTo)
+		if (routeToleranceRatio > 0f && range >= 1.0f && TryJitterGoalWithinTolerance(to, range, filter, avoidCenter, avoidRadius) is { } jitteredTo)
 		{
 			effectiveTo = jitteredTo;
 			effectiveRange = 0f;
 		}
 
-		var path = PathfindMeshCore(from, effectiveTo, effectiveUseRaycast, useStringPulling, effectiveRange, cancel, filter);
-		if (allowPerturbation && path.Count >= 2 && Service.Config.VarietyFactor > 0f)
-			path = TryApplyWaypointOffset(from, effectiveTo, path, effectiveUseRaycast, useStringPulling, effectiveRange, cancel, filter, avoidCenter, avoidRadius, preferredSide);
-		if (allowPerturbation && path.Count >= 3 && Service.Config.VarietyFactor > 0f)
-			TryApplyCornerClearance(path, cancel, avoidCenter, avoidRadius);
-		return path;
+		var basePath = PathfindMeshCore(from, effectiveTo, useRaycast, useStringPulling, effectiveRange, cancel, filter);
+		var basePolys = new List<long>(_lastPath);
+		var baseLen = ComputePathLengthXZ(basePath);
+
+		if (routeToleranceRatio <= 0f || basePath.Count < 2 || baseLen < 12f || basePolys.Count < 4)
+		{
+			return new MacroRoute
+			{
+				Waypoints = basePath,
+				CorridorPolys = basePolys,
+				IsFlying = false,
+				OriginalDestination = to,
+				DestinationTolerance = range,
+				BaselineLength = baseLen,
+			};
+		}
+
+		var maxAllowedLen = baseLen * (1f + Math.Clamp(routeToleranceRatio, 0f, 0.25f));
+		var baseProtected = ExtractProtectedAreas(basePath);
+		var candidates = new List<GroundCandidate>(3)
+		{
+			new(basePath, basePolys, baseLen, ExtractInteriorPolys(basePolys)),
+		};
+
+		var penalized = new HashSet<long>(candidates[0].InteriorPolys);
+		float[] penaltySteps = [1.8f, 2.6f];
+		for (int round = 0; round < penaltySteps.Length && penalized.Count > 0; ++round)
+		{
+			cancel.ThrowIfCancellationRequested();
+			var penaltyFilter = new CorridorPenaltyFilter(filter, penalized, penaltySteps[round]);
+			// Disable any-angle shortcut during penalized A* so polygon weights can actually fork topology.
+			var candPath = PathfindMeshCore(from, effectiveTo, false, useStringPulling, effectiveRange, cancel, penaltyFilter);
+			if (candPath.Count < 2)
+				break;
+
+			var candPolys = new List<long>(_lastPath);
+			var candLen = ComputePathLengthXZ(candPath);
+			if (candLen > maxAllowedLen)
+				continue;
+			if (!SameProtectedAreas(baseProtected, ExtractProtectedAreas(candPath)))
+				continue;
+
+			var candInterior = ExtractInteriorPolys(candPolys);
+			bool isDistinct = true;
+			foreach (var existing in candidates)
+			{
+				if (ComputeOverlapRatio(existing.InteriorPolys, candInterior) >= 0.80f)
+				{
+					isDistinct = false;
+					break;
+				}
+			}
+			if (!isDistinct)
+				continue;
+
+			candidates.Add(new(candPath, candPolys, candLen, candInterior));
+			foreach (var p in candInterior)
+				penalized.Add(p);
+		}
+
+		var chosen = ChooseWeightedCandidate(candidates, baseLen);
+		_lastPath = new List<long>(chosen.Polys);
+		if (candidates.Count > 1)
+			Service.Log.Debug($"[MacroRoute] Selected route len={chosen.Length:f1} (base={baseLen:f1}, tol={routeToleranceRatio * 100f:f0}%, candidates={candidates.Count})");
+
+		return new MacroRoute
+		{
+			Waypoints = chosen.Waypoints,
+			CorridorPolys = chosen.Polys,
+			IsFlying = false,
+			OriginalDestination = to,
+			DestinationTolerance = range,
+			BaselineLength = baseLen,
+		};
+	}
+
+	private static GroundCandidate ChooseWeightedCandidate(List<GroundCandidate> candidates, float baseLen)
+	{
+		if (candidates.Count == 1 || baseLen <= 1e-4f)
+			return candidates[0];
+
+		double totalWeight = 0;
+		Span<double> weights = stackalloc double[candidates.Count];
+		for (int i = 0; i < candidates.Count; ++i)
+		{
+			var extraRatio = MathF.Max(0f, candidates[i].Length / baseLen - 1f);
+			var w = Math.Exp(-8.0 * extraRatio);
+			weights[i] = w;
+			totalWeight += w;
+		}
+
+		var pick = Random.Shared.NextDouble() * totalWeight;
+		for (int i = 0; i < candidates.Count; ++i)
+		{
+			pick -= weights[i];
+			if (pick <= 0)
+				return candidates[i];
+		}
+		return candidates[^1];
+	}
+
+	private HashSet<long> ExtractInteriorPolys(List<long> polys)
+	{
+		var result = new HashSet<long>();
+		if (polys.Count < 4)
+			return result;
+		var margin = Math.Max(1, polys.Count / 6);
+		for (int i = margin; i < polys.Count - margin; ++i)
+		{
+			var area = GetAreaId(polys[i]);
+			if (area == Navmesh.AreaId.Default)
+				result.Add(polys[i]);
+		}
+		return result;
+	}
+
+	private static float ComputeOverlapRatio(HashSet<long> a, HashSet<long> b)
+	{
+		var minCount = Math.Min(a.Count, b.Count);
+		if (minCount == 0)
+			return 1f;
+		int shared = 0;
+		foreach (var poly in a)
+			if (b.Contains(poly))
+				shared++;
+		return (float)shared / minCount;
+	}
+
+	private static List<Navmesh.AreaId> ExtractProtectedAreas(List<Waypoint> path)
+	{
+		var res = new List<Navmesh.AreaId>();
+		foreach (var wp in path)
+			if (wp.Type is Navmesh.AreaId.Warp or Navmesh.AreaId.ClientPath or Navmesh.AreaId.ClientPathEnd)
+				res.Add(wp.Type);
+		return res;
+	}
+
+	private static bool SameProtectedAreas(List<Navmesh.AreaId> a, List<Navmesh.AreaId> b)
+	{
+		if (a.Count != b.Count)
+			return false;
+		for (int i = 0; i < a.Count; ++i)
+			if (a[i] != b[i])
+				return false;
+		return true;
 	}
 
 	private List<Waypoint> PathfindMeshCore(Vector3 from, Vector3 to, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, IDtQueryFilter filter)
@@ -243,12 +349,7 @@ public class NavmeshQuery
 		}
 		Service.Log.Debug($"Pathfind took {timer.Value().TotalSeconds:f3}s: {string.Join(", ", _lastPath.Select(r => r.ToString("X")))}");
 
-		// In case of partial path, make sure the end point is clamped to the last polygon.
 		var endPos = to.SystemToRecast();
-		//if (polysPath.Last() != endRef)
-		//    if (MeshQuery.ClosestPointOnPoly(polysPath.Last(), endPos, out var closest, out _).Succeeded())
-		//        endPos = closest;
-
 		cancel.ThrowIfCancellationRequested();
 
 		if (useStringPulling)
@@ -268,10 +369,6 @@ public class NavmeshQuery
 			return res;
 		}
 	}
-
-	private const float WaypointOffsetChance = 0.85f;
-	private const float WaypointOffsetMinPathDistance = 8.0f;
-	private const float WaypointOffsetMaxLookahead = 40.0f;
 
 	private Vector3? TryJitterGoalWithinTolerance(Vector3 to, float range, IDtQueryFilter filter, Vector3? avoidCenter, float avoidRadius)
 	{
@@ -305,175 +402,6 @@ public class NavmeshQuery
 			return candidate;
 		}
 		return null;
-	}
-
-	private List<Waypoint> TryApplyWaypointOffset(Vector3 from, Vector3 to, List<Waypoint> basePath, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, IDtQueryFilter filter, Vector3? avoidCenter, float avoidRadius, int preferredSide)
-	{
-		if (Random.Shared.NextSingle() > WaypointOffsetChance)
-			return basePath;
-
-		var prefixLength = ComputeDefaultPrefixLengthXZ(basePath, out var prefixCount);
-		if (prefixCount < 2 || prefixLength < WaypointOffsetMinPathDistance)
-			return basePath;
-
-		var maxTargetDist = MathF.Min(prefixLength * 0.65f, WaypointOffsetMaxLookahead);
-		var minTargetDist = MathF.Max(3f, MathF.Min(prefixLength * 0.25f, maxTargetDist * 0.5f));
-		if (maxTargetDist <= minTargetDist)
-			return basePath;
-
-		var targetDist = minTargetDist + Random.Shared.NextSingle() * (maxTargetDist - minTargetDist);
-		var anchor = SamplePointAndTangentAlongPathXZ(basePath, prefixCount, targetDist, out var tangentXZ);
-
-		var maxRadius = (1.0f + Service.Config.VarietyFactor * 2.0f);
-		var minRadius = MathF.Max(0.2f, maxRadius * 0.4f);
-
-		var anchorRef = FindNearestMeshPoly(anchor, 2f, 3f, allowUnreachable: false);
-		if (anchorRef == 0)
-			return basePath;
-
-		var side = preferredSide != 0 ? Math.Sign(preferredSide) : (Random.Shared.Next(2) == 0 ? -1 : 1);
-		var rightXZ = new Vector2(-tangentXZ.Y, tangentXZ.X) * side;
-		var fromToAnchor = NormalizeXZ(anchor - from);
-
-		var sampleFilter = new ReachableFilterWrapper(filter);
-		var rcRand = new RcRand(Random.Shared.Next());
-		Vector3? relayPos = null;
-
-		for (int attempt = 0; attempt < 10; ++attempt)
-		{
-			cancel.ThrowIfCancellationRequested();
-			var status = MeshQuery.FindRandomPointWithinCircle(anchorRef, anchor.SystemToRecast(), maxRadius, sampleFilter, rcRand, out _, out var candidateRc);
-			if (status.Failed())
-				continue;
-
-			var candidate = candidateRc.RecastToSystem();
-			var offsetDist = DistanceXZ(anchor, candidate);
-			if (offsetDist < minRadius || offsetDist > maxRadius + 0.25f)
-				continue;
-			if (MathF.Abs(candidate.Y - anchor.Y) > 2.5f)
-				continue;
-			if (DistanceXZ(from, candidate) < 2f || DistanceXZ(candidate, to) < MathF.Max(range + 1f, 2f))
-				continue;
-
-			var offsetXZ = new Vector2(candidate.X - anchor.X, candidate.Z - anchor.Z);
-			if (Vector2.Dot(offsetXZ, rightXZ) < 0.2f * offsetDist)
-				continue;
-
-			var fromToCand = NormalizeXZ(candidate - from);
-			if (fromToAnchor != default && Vector2.Dot(fromToCand, fromToAnchor) < 0.5f)
-				continue;
-
-			if (avoidRadius > 0 && avoidCenter is { } ac && (SegmentEntersAvoid(from, candidate, ac, avoidRadius) || SegmentEntersAvoid(candidate, to, ac, avoidRadius)))
-				continue;
-
-			relayPos = candidate;
-			break;
-		}
-
-		if (relayPos is not { } relay)
-			return basePath;
-
-		var basePolys = new List<long>(_lastPath);
-		var leg1 = PathfindMeshCore(from, relay, useRaycast, useStringPulling, 0f, cancel, filter);
-		if (leg1.Count == 0)
-		{
-			_lastPath = basePolys;
-			return basePath;
-		}
-		var leg1Polys = new List<long>(_lastPath);
-
-		var leg2 = PathfindMeshCore(relay, to, useRaycast, useStringPulling, range, cancel, filter);
-		if (leg2.Count == 0)
-		{
-			_lastPath = basePolys;
-			return basePath;
-		}
-
-		var baseLen = ComputePathLengthXZ(basePath);
-		var combinedLen = ComputePathLengthXZ(leg1) + ComputePathLengthXZ(leg2);
-		if (combinedLen > baseLen * 1.30f + maxRadius * 2f)
-		{
-			_lastPath = basePolys;
-			return basePath;
-		}
-
-		var mergedPolys = new List<long>(leg1Polys.Count + _lastPath.Count);
-		mergedPolys.AddRange(leg1Polys);
-		var polyStart = mergedPolys.Count > 0 && _lastPath.Count > 0 && mergedPolys[^1] == _lastPath[0] ? 1 : 0;
-		for (int i = polyStart; i < _lastPath.Count; ++i)
-			mergedPolys.Add(_lastPath[i]);
-		_lastPath = mergedPolys;
-
-		var merged = new List<Waypoint>(leg1.Count + leg2.Count);
-		merged.AddRange(leg1);
-		var wpStart = leg2.Count > 1 && Vector3.Distance(leg1[^1].Position, leg2[0].Position) < 0.5f ? 1 : 0;
-		for (int i = wpStart; i < leg2.Count; ++i)
-			merged.Add(leg2[i]);
-
-		Service.Log.Debug($"[GroundOffset] Applied relay {relay:f2} (side={side}, anchor={anchor:f2}, baseLen={baseLen:f1}, newLen={combinedLen:f1})");
-		return merged;
-	}
-
-	private void TryApplyCornerClearance(List<Waypoint> path, CancellationToken cancel, Vector3? avoidCenter, float avoidRadius)
-	{
-		var maxClearance = (0.35f + Service.Config.VarietyFactor * 0.45f);
-		if (maxClearance < 0.2f)
-			return;
-
-		for (int i = 1; i < path.Count - 1; ++i)
-		{
-			cancel.ThrowIfCancellationRequested();
-			if (path[i - 1].Type != Navmesh.AreaId.Default || path[i].Type != Navmesh.AreaId.Default || path[i + 1].Type != Navmesh.AreaId.Default)
-				continue;
-
-			var prev = path[i - 1].Position;
-			var cur = path[i].Position;
-			var next = path[i + 1].Position;
-			var inDir = NormalizeXZ(cur - prev);
-			var outDir = NormalizeXZ(next - cur);
-			if (inDir == default || outDir == default)
-				continue;
-
-			// Only offset meaningful turns (> ~10 deg)
-			if (Vector2.Dot(inDir, outDir) > 0.985f)
-				continue;
-
-			var outward = inDir - outDir;
-			var outwardLen = outward.Length();
-			if (outwardLen < 1e-3f)
-				continue;
-			outward /= outwardLen;
-
-			var minDist = MathF.Min(0.25f, maxClearance * 0.5f);
-			var desiredDist = minDist + Random.Shared.NextSingle() * (maxClearance - minDist);
-
-			for (int attempt = 0; attempt < 2; ++attempt)
-			{
-				var d = attempt == 0 ? desiredDist : desiredDist * 0.5f;
-				var probe = new Vector3(cur.X + outward.X * d, cur.Y, cur.Z + outward.Y * d);
-				MeshQuery.FindNearestPoly(probe.SystemToRecast(), new(0.5f, 1.5f, 0.5f), _reachableFilter, out var polyRef, out var snappedRc, out _);
-				if (polyRef == 0)
-					continue;
-
-				var snapped = snappedRc.RecastToSystem();
-				if (MathF.Abs(snapped.Y - cur.Y) > 1.0f || DistanceXZ(cur, snapped) < 0.15f)
-					continue;
-				if (avoidRadius > 0 && avoidCenter is { } ac && (SegmentEntersAvoid(prev, snapped, ac, avoidRadius) || SegmentEntersAvoid(snapped, next, ac, avoidRadius)))
-					continue;
-				if (!HasMeshLineOfSight(prev, snapped) || !HasMeshLineOfSight(snapped, next))
-					continue;
-
-				path[i] = new Waypoint(snapped, path[i].Type);
-				break;
-			}
-		}
-	}
-
-	private static Vector2 NormalizeXZ(Vector3 v)
-	{
-		var v2 = new Vector2(v.X, v.Z);
-		var len = v2.Length();
-		return len > 1e-4f ? v2 / len : default;
 	}
 
 	public bool HasMeshLineOfSight(Vector3 from, Vector3 to)
@@ -524,41 +452,6 @@ public class NavmeshQuery
 		for (int i = 1; i < path.Count; ++i)
 			total += DistanceXZ(path[i - 1].Position, path[i].Position);
 		return total;
-	}
-
-	private static float ComputeDefaultPrefixLengthXZ(List<Waypoint> path, out int count)
-	{
-		float total = 0f;
-		count = 0;
-		if (path.Count == 0 || path[0].Type != Navmesh.AreaId.Default)
-			return 0f;
-		count = 1;
-		for (int i = 1; i < path.Count; ++i)
-		{
-			if (path[i].Type != Navmesh.AreaId.Default)
-				break;
-			total += DistanceXZ(path[i - 1].Position, path[i].Position);
-			count = i + 1;
-		}
-		return total;
-	}
-
-	private static Vector3 SamplePointAndTangentAlongPathXZ(List<Waypoint> path, int count, float targetDist, out Vector2 tangentXZ)
-	{
-		float accum = 0f;
-		for (int i = 1; i < count; ++i)
-		{
-			var segLen = DistanceXZ(path[i - 1].Position, path[i].Position);
-			if (accum + segLen >= targetDist && segLen > 1e-4f)
-			{
-				var t = (targetDist - accum) / segLen;
-				tangentXZ = NormalizeXZ(path[i].Position - path[i - 1].Position);
-				return Vector3.Lerp(path[i - 1].Position, path[i].Position, t);
-			}
-			accum += segLen;
-		}
-		tangentXZ = count >= 2 ? NormalizeXZ(path[count - 1].Position - path[count - 2].Position) : Vector2.UnitX;
-		return path[count - 1].Position;
 	}
 
 	private Navmesh.AreaId GetAreaId(long refs)

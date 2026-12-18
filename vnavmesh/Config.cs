@@ -260,16 +260,15 @@ public class Config
     private void DrawNavigationSettings()
     {
         ImGui.SetNextItemWidth(220);
-        var modeLabel = NavMode == NavigationMode.Heuristic ? "Heuristic" : "Classic";
-        using (var combo = ImRaii.Combo("Navigation Mode###nav_mode", modeLabel))
+        var modeLabel = GetNavModeLabel(NavMode);
+        using (var combo = ImRaii.Combo($"{Loc.T("config.nav_mode")}###nav_mode", modeLabel))
         {
             if (combo)
             {
                 foreach (var mode in Enum.GetValues<NavigationMode>())
                 {
                     var selected = mode == NavMode;
-                    var label = mode == NavigationMode.Heuristic ? "Heuristic" : "Classic";
-                    if (ImGui.Selectable($"{label}###nav_mode_{mode}", selected))
+                    if (ImGui.Selectable($"{GetNavModeLabel(mode)}###nav_mode_{mode}", selected))
                     {
                         NavMode = mode;
                         NotifyModified();
@@ -279,18 +278,26 @@ public class Config
                 }
             }
         }
+        ImGuiComponents.HelpMarker(Loc.T("config.nav_mode.help"));
 
         using (ImRaii.Disabled(NavMode != NavigationMode.Heuristic))
         {
             ImGui.SetNextItemWidth(200);
-            if (ImGui.SliderFloat("Route Variety (%)###route_variety_pct", ref RouteVarietyPercent, 0f, 20f, "%.0f%%"))
+            if (ImGui.SliderFloat($"{Loc.T("config.route_variety_pct")}###route_variety_pct", ref RouteVarietyPercent, 0f, 20f, "%.0f%%"))
                 NotifyModified();
+            ImGuiComponents.HelpMarker(Loc.T("config.route_variety_pct.help"));
         }
 
         if (ImGui.Checkbox($"{Loc.T("config.apply_perturbation_to_ipc")}###apply_variety_to_ipc", ref ApplyVarietyToIpcPathfind))
             NotifyModified();
         ImGuiComponents.HelpMarker(Loc.T("config.apply_perturbation_to_ipc.help"));
     }
+
+    private static string GetNavModeLabel(NavigationMode mode) => mode switch
+    {
+        NavigationMode.Classic => Loc.T("config.nav_mode.classic"),
+        _ => Loc.T("config.nav_mode.heuristic"),
+    };
 
     public NavmeshSettingsPreset? GetActiveCustomNavmeshPreset()
     {
