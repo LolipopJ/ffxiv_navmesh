@@ -107,9 +107,7 @@ public sealed class NavmeshManager : IDisposable
 				curKey = ""; // just unload existing mesh
 			}
 			Log($"Starting transition from '{CurrentKey}' to '{curKey}'");
-			_lastBuildInfo = null;
-			CurrentKey = curKey;
-			Reload(true);
+			Load(curKey, true);
 			// mesh load is now in progress
 		}
 	}
@@ -127,6 +125,19 @@ public sealed class NavmeshManager : IDisposable
 
 	public bool Reload(bool allowLoadFromCache)
 	{
+		var key = GetCurrentKey();
+		if (key.Length == 0 || _disposed)
+			return false;
+
+		Load(key, allowLoadFromCache);
+		return true;
+	}
+
+	private void Load(string key, bool allowLoadFromCache)
+	{
+		if (key != CurrentKey)
+			_lastBuildInfo = null;
+		CurrentKey = key;
 		_isBuildCancelled = false;
 		ClearState();
 		if (CurrentKey.Length > 0)
@@ -180,12 +191,14 @@ public sealed class NavmeshManager : IDisposable
 				OnNavmeshChanged?.Invoke(Navmesh, Query);
 			}, cts.Token);
 		}
-		return true;
 	}
 
 	public bool ClearAllCacheAndRebuild()
 	{
-		_isBuildCancelled = false;
+		var key = GetCurrentKey();
+		if (key.Length == 0 || _disposed)
+			return false;
+
 		ClearState();
 		ExecuteWhenIdle(async _ =>
 		{
@@ -194,7 +207,8 @@ public sealed class NavmeshManager : IDisposable
 			var clearMsg = CurrentKey.Length > 0 ? Loc.Format("chat.cleared_cache_rebuilding", deleted) : Loc.Format("chat.cleared_cache", deleted);
 			Service.ChatGui.Print($"[{Service.PluginInterface.Manifest.Name}] {clearMsg}");
 		}, default);
-		return Reload(false);
+		Load(key, false);
+		return true;
 	}
 
 	private int DeleteAllCacheFiles()
