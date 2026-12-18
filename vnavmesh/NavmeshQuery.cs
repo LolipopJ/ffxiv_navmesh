@@ -229,7 +229,8 @@ public class NavmeshQuery
 			if (candPath.Count >= 2
 				&& candLen <= maxAllowedLen
 				&& SameProtectedAreas(ExtractProtectedAreas(basePath), ExtractProtectedAreas(candPath))
-				&& ComputeWindowOverlapRatio(penalized, candPolys) < 0.85f)
+				&& ComputeWindowOverlapRatio(penalized, candPolys) < 0.85f
+				&& GroundRoutePenalty(candPath, cancel) <= GroundRoutePenalty(basePath, cancel))
 			{
 				_lastPath = candPolys;
 				Service.Log.Debug($"[MacroRoute] Alternate route len={candLen:f1} (base={baseLen:f1}, tol={clampedTol * 100f:f0}%, penalty={penaltyMultiplier:f2}x)");
@@ -255,6 +256,47 @@ public class NavmeshQuery
 			DestinationTolerance = range,
 			BaselineLength = baseLen,
 		};
+	}
+
+	// Length is budgeted separately. Prefer equally open routes with no extra turning.
+	private float GroundRoutePenalty(List<Waypoint> path, CancellationToken cancel)
+	{
+		const float clearance = 1.5f;
+		var penalty = 0f;
+		var previous = Vector2.Zero;
+		for (int i = 1; i < path.Count; ++i)
+		{
+			cancel.ThrowIfCancellationRequested();
+			var a = path[i - 1];
+			var b = path[i];
+			if (a.Type != Navmesh.AreaId.Default || b.Type is not (Navmesh.AreaId.Default or Navmesh.AreaId.None))
+			{
+				previous = Vector2.Zero;
+				continue;
+			}
+
+			var delta = b.Position - a.Position;
+			var direction = new Vector2(delta.X, delta.Z);
+			var length = direction.Length();
+			if (length < 0.01f)
+				continue;
+			direction /= length;
+			if (previous != Vector2.Zero)
+				penalty += Vector2.Distance(previous, direction);
+			previous = direction;
+
+			// Bound wall queries on long straight segments. Weight by distance spent near walls.
+			var samples = Math.Clamp((int)MathF.Ceiling(length / 4), 1, 8);
+			for (int j = 0; j < samples; ++j)
+			{
+				var p = a.Position + delta * ((j + 0.5f) / samples);
+				MeshQuery.FindNearestPoly(p.SystemToRecast(), new(1, 2, 1), _reachableFilter, out var poly, out var snapped, out _);
+				if (poly == 0 || MeshQuery.FindDistanceToWall(poly, snapped, clearance, _reachableFilter, out var distance, out _, out _).Failed())
+					distance = 0;
+				penalty += length / samples * (1 - distance / clearance);
+			}
+		}
+		return penalty;
 	}
 
 	private bool TryPathfindSliced(Vector3 from, Vector3 to, long startRef, long endRef, bool useStringPulling, float range, CancellationToken cancel, IDtQueryFilter filter, int maxIterations, out List<Waypoint> waypoints, out List<long> polys)

@@ -51,7 +51,7 @@ internal static class GroundRouteOptimizer
 				if (distance > 8 && TryBypass(start, goal, distance, length, end - i - 1, out var a, out var b, out var extra))
 				{
 					path.RemoveRange(i + 1, end - i - 1);
-					path.InsertRange(i + 1, [new Waypoint(a) { ComfortTurn = true }, new Waypoint(b) { ComfortTurn = true }]);
+					path.InsertRange(i + 1, [new Waypoint(a) { BypassClearance = radius }, new Waypoint(b) { BypassClearance = radius }]);
 					remaining -= extra;
 					i += 2;
 					break;

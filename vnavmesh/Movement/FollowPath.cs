@@ -10,7 +10,7 @@ namespace Navmesh.Movement;
 
 public readonly record struct Waypoint(Vector3 Position, Navmesh.AreaId Type)
 {
-	internal bool ComfortTurn { get; init; }
+	internal float BypassClearance { get; init; }
 	public Waypoint(Vector3 Position) : this(Position, Navmesh.AreaId.Default) { }
 }
 

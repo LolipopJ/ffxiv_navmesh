@@ -179,7 +179,7 @@ public sealed class RollingHeuristicNavigator
 	{
 		for (int i = 0; i < waypoints.Count; ++i)
 		{
-			if (waypoints[i].ComfortTurn || waypoints[i].Type != Navmesh.AreaId.Default)
+			if (waypoints[i].Type != Navmesh.AreaId.Default)
 				return i;
 		}
 		return waypoints.Count - 1;
@@ -222,6 +222,9 @@ public sealed class RollingHeuristicNavigator
 			if (!passedStart)
 				break;
 
+			if (waypoints[0].BypassClearance > 0 && !probe.HasClearGroundLos(playerPos, b, waypoints[0].BypassClearance))
+				break;
+
 			var distToSeg = DistanceToSegmentMetric(playerPos, a, b, isGround);
 			// Only require center LOS (or very close start overlap) so wall-hugging starts never snap back to a behind-player wp0.
 			var safeToDrop = d0 <= 1.25f || (distToSeg <= 3.0f && (d1 <= segLen + 1.0f || HasCenterLos(playerPos, b, isGround, probe)));
@@ -245,7 +248,7 @@ public sealed class RollingHeuristicNavigator
 		var maxPop = Math.Min(barrierIdx, 5);
 		for (int pop = 0; pop < maxPop; ++pop)
 		{
-			if (waypoints.Count <= 1 || waypoints[0].Type != Navmesh.AreaId.Default || waypoints[1].Type != Navmesh.AreaId.Default)
+			if (waypoints[1].Type != Navmesh.AreaId.Default && !(isGround && waypoints[1].Type == Navmesh.AreaId.None))
 				break;
 
 			var wp0 = waypoints[0].Position;
@@ -254,18 +257,14 @@ public sealed class RollingHeuristicNavigator
 			if (d0 > horizon)
 				break;
 
-			var d1 = DistanceMetric(playerPos, wp1, isGround);
-			var segLen = DistanceMetric(wp0, wp1, isGround);
-			var nearCorner = d0 <= MathF.Max(waypointTolerance, 1.5f);
-			var bypassSavesOrMatches = d1 <= d0 + segLen * 0.92f;
+			if (!isGround && d0 > MathF.Max(waypointTolerance, 1.5f) &&
+				Vector3.Distance(playerPos, wp1) > d0 + Vector3.Distance(wp0, wp1) * 0.92f)
+				break;
+			if (!HasClearLos(playerPos, wp1, isGround, probe, waypoints[0].BypassClearance))
+				break;
 
-			if ((nearCorner || bypassSavesOrMatches) && HasClearLos(playerPos, wp1, isGround, probe))
-			{
-				waypoints.RemoveAt(0);
-				barrierIdx--;
-				continue;
-			}
-			break;
+			waypoints.RemoveAt(0);
+			barrierIdx--;
 		}
 	}
 
@@ -294,6 +293,7 @@ public sealed class RollingHeuristicNavigator
 		if (accum < horizon)
 		{
 			var remaining = horizon - accum;
+			var clearance = BodyRadius;
 			for (int i = 0; i < maxSeg; ++i)
 			{
 				var a = waypoints[i].Position;
@@ -305,7 +305,8 @@ public sealed class RollingHeuristicNavigator
 				var targetOnSeg = segLen >= remaining
 					? Vector3.Lerp(a, b, remaining / segLen)
 					: b;
-				if (HasClearLos(playerPos, targetOnSeg, isGround, probe))
+				clearance = MathF.Max(clearance, waypoints[i].BypassClearance);
+				if (HasClearLos(playerPos, targetOnSeg, isGround, probe, clearance))
 				{
 					anchor = targetOnSeg;
 					tangent = b - a;
@@ -322,7 +323,7 @@ public sealed class RollingHeuristicNavigator
 				{
 					var mid = (lo + hi) * 0.5f;
 					var probePt = Vector3.Lerp(a, b, mid);
-					if (HasClearLos(playerPos, probePt, isGround, probe))
+					if (HasClearLos(playerPos, probePt, isGround, probe, clearance))
 						lo = mid;
 					else
 						hi = mid;
@@ -358,7 +359,7 @@ public sealed class RollingHeuristicNavigator
 		}
 
 		// In tight spaces or when variety is 0%, skip lateral lane offsets and follow the smooth sightline.
-		var variety = waypoints[barrierIdx].ComfortTurn ? 0f : Service.Config.VarietyFactor;
+		var variety = waypoints[0].BypassClearance > 0 ? 0f : Service.Config.VarietyFactor;
 		if (!isGround || variety <= 0.001f || wallClearance < 1.5f || !probe.HasMesh)
 		{
 			if (wallClearance < 1.5f)
@@ -404,8 +405,7 @@ public sealed class RollingHeuristicNavigator
 
 			var progressScore = Vector2.Dot(toCand, tanXZ);
 			var turnCost = fwd != default ? (1f - Math.Clamp(Vector2.Dot(fwd, toCand), -1f, 1f)) * 0.5f : 0f;
-			var clearDiff = MathF.Abs(candClear - _profile.ComfortWallClearance);
-			var clearScore = 1f - Math.Clamp(clearDiff / 3f, 0f, 1f);
+			var clearScore = MathF.Min(candClear / _profile.ComfortWallClearance, 1f);
 			var laneScore = 1f - MathF.Abs(normOff - _profile.LaneBias);
 			var switchPenalty = _committedSide != 0 && side != 0 && side != _committedSide ? 0.35f : 0f;
 			var score = progressScore * 1.4f - turnCost * 0.5f + clearScore * 0.6f + laneScore * 0.8f * variety - switchPenalty;
@@ -421,8 +421,8 @@ public sealed class RollingHeuristicNavigator
 		return bestPt;
 	}
 
-	private static bool HasClearLos(Vector3 from, Vector3 to, bool isGround, LocalNavProbe probe)
-		=> isGround ? probe.HasClearGroundLos(from, to, BodyRadius) : probe.HasClearVolumeLos(from, to);
+	private static bool HasClearLos(Vector3 from, Vector3 to, bool isGround, LocalNavProbe probe, float clearance)
+		=> isGround ? probe.HasClearGroundLos(from, to, MathF.Max(BodyRadius, clearance)) : probe.HasClearVolumeLos(from, to);
 
 	private static bool HasCenterLos(Vector3 from, Vector3 to, bool isGround, LocalNavProbe probe)
 		=> isGround ? probe.HasClearGroundLos(from, to, 0f) : probe.HasClearVolumeLos(from, to);

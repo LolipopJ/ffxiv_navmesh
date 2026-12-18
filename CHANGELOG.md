@@ -24,6 +24,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- Reduce wall-hugging and unnecessary turns on open ground. Characters can now skip detour points when there is enough room to pass safely.
 - Prevent debug-only custom navmesh builds from unintentionally overwriting the active navmesh or freezing the UI when cancelled.
 - Fix stuck detection timing and default speed threshold so movement recovery triggers reliably.
 - Replace the hardcoded bitmap export path in Navmesh Manager with an editable path defaulting to the plugin config folder.
