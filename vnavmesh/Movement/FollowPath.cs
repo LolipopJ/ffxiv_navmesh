@@ -145,7 +145,7 @@ public class FollowPath : IDisposable
 			return;
 		}
 
-		if (_actions.Paused)
+		if (!MovementAllowed || _actions.Paused)
 			_millisecondsWithNoSignificantMovement = 0;
 		else if (Service.Config.StopOnStuck && posPreviousFrame.HasValue && dt > 0f)
 		{
@@ -236,7 +236,7 @@ public class FollowPath : IDisposable
 		_movement.DesiredPosition = steerTarget;
 		_movement.TurnSmoothSpeedDeg = turnSpeedDeg;
 		_movement.IsFinalWaypoint = Waypoints.Count == 1;
-		if (nextWaypointPos.Y > player.Position.Y && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving] && !IgnoreDeltaY) //Only do this bit if on a flying path
+		if (MovementAllowed && nextWaypointPos.Y > player.Position.Y && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving] && !IgnoreDeltaY) //Only do this bit if on a flying path
 		{
 			// walk->fly transition (TODO: reconsider?)
 			if (Service.Condition[ConditionFlag.Mounted])
