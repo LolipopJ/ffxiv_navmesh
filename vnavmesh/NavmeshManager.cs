@@ -511,7 +511,10 @@ public sealed class NavmeshManager : IDisposable
 		var cache = new FileInfo(Path.Combine(_cacheDir.FullName, $"{cacheKey}.navmesh"));
 		var checkpointFile = new FileInfo(Path.Combine(_cacheDir.FullName, $"{cacheKey}.navmesh.part"));
 		var tempCache = new FileInfo(Path.Combine(_cacheDir.FullName, $"{cacheKey}.navmesh.tmp"));
-		if (allowLoadFromCache && cache.Exists)
+		using var checkpoint = new NavmeshCheckpoint(checkpointFile, expectedVersion, customization.IsFlyingSupported(scene), effectiveSettings.NumTiles);
+		var hasCache = allowLoadFromCache && cache.Exists;
+		var preferCheckpoint = hasCache && checkpointFile.Exists && checkpointFile.LastWriteTimeUtc > cache.LastWriteTimeUtc;
+		if (hasCache && !(preferCheckpoint && checkpoint.TryResume()))
 		{
 			try
 			{
@@ -519,7 +522,6 @@ public sealed class NavmeshManager : IDisposable
 				using var stream = cache.OpenRead();
 				using var reader = new BinaryReader(stream);
 				var mesh = Navmesh.Deserialize(reader, expectedVersion);
-				NavmeshCheckpoint.TryDelete(checkpointFile);
 				customization.CustomizeMesh(mesh, layers);
 				return mesh;
 			}
@@ -535,16 +537,9 @@ public sealed class NavmeshManager : IDisposable
 		var builder = new NavmeshBuilder(scene, customization, effectiveSettings, expectedVersion);
 		cancel.ThrowIfCancellationRequested();
 
-		using var checkpoint = NavmeshCheckpoint.OpenOrCreate(
-			checkpointFile,
-			expectedVersion,
-			builder.NumTilesX,
-			builder.NumTilesZ,
-			builder.Navmesh.Volume != null,
-			builder.Settings.NumTiles,
-			builder.BoundsMin,
-			builder.BoundsMax,
-			allowResume: allowLoadFromCache);
+		if (allowLoadFromCache && !preferCheckpoint)
+			checkpoint.TryResume();
+		checkpoint.StartWriting();
 
 		var totalTiles = Math.Max(1, builder.NumTilesX * builder.NumTilesZ);
 		var completedTiles = checkpoint.CompletedCount;

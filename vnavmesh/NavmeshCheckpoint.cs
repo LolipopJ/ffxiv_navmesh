@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Numerics;
 
 namespace Navmesh;
 
@@ -22,43 +21,22 @@ public sealed class NavmeshCheckpoint : IDisposable
     private readonly int _numTilesZ;
     private readonly bool _flyable;
     private readonly int[] _tilesPerLevel;
-    private readonly Vector3 _boundsMin;
-    private readonly Vector3 _boundsMax;
     private readonly object _writeLock = new();
     private readonly Dictionary<(int x, int z), (DtMeshData? Mesh, VoxelMap? Volume)> _tiles = new();
     private FileStream? _appendStream;
 
     public int CompletedCount => _tiles.Count;
 
-    private NavmeshCheckpoint(FileInfo file, int customizationVersion, int numTilesX, int numTilesZ, bool flyable, int[] tilesPerLevel, Vector3 boundsMin, Vector3 boundsMax)
+    public NavmeshCheckpoint(FileInfo file, int customizationVersion, bool flyable, int[] tilesPerLevel)
     {
         _file = file;
         _customizationVersion = customizationVersion;
-        _numTilesX = numTilesX;
-        _numTilesZ = numTilesZ;
+        _numTilesX = _numTilesZ = tilesPerLevel[0];
         _flyable = flyable;
         _tilesPerLevel = [.. tilesPerLevel];
-        _boundsMin = boundsMin;
-        _boundsMax = boundsMax;
     }
 
-    public static NavmeshCheckpoint OpenOrCreate(FileInfo file, int customizationVersion, int numTilesX, int numTilesZ, bool flyable, int[] tilesPerLevel, Vector3 boundsMin, Vector3 boundsMax, bool allowResume)
-    {
-        var cp = new NavmeshCheckpoint(file, customizationVersion, numTilesX, numTilesZ, flyable, tilesPerLevel, boundsMin, boundsMax);
-        if (!allowResume)
-        {
-            TryDelete(file);
-            cp.CreateFreshStream();
-            return cp;
-        }
-
-        if (file.Exists && cp.TryLoadAndAttach())
-            return cp;
-
-        TryDelete(file);
-        cp.CreateFreshStream();
-        return cp;
-    }
+    public bool TryResume() => _file.Exists && TryLoadAndAttach() && CompletedCount > 0;
 
     public bool HasTile(int x, int z) => _tiles.ContainsKey((x, z));
 
@@ -145,8 +123,11 @@ public sealed class NavmeshCheckpoint : IDisposable
         }
     }
 
-    private void CreateFreshStream()
+    public void StartWriting()
     {
+        if (_appendStream != null)
+            return;
+
         try
         {
             _file.Directory?.Create();
@@ -281,7 +262,7 @@ public sealed class NavmeshCheckpoint : IDisposable
             {
                 if (!_flyable)
                     return false;
-                volume = new VoxelMap(_boundsMin, _boundsMax, _tilesPerLevel);
+                volume = new VoxelMap(NavmeshBuilder.BoundsMin, NavmeshBuilder.BoundsMax, _tilesPerLevel);
                 Navmesh.DeserializeVolumeTile(reader, volume.RootTile);
             }
             return true;

@@ -21,8 +21,8 @@ public class NavmeshBuilder
     public RcContext Telemetry = new();
     public NavmeshSettings Settings;
     public SceneExtractor Scene;
-    public Vector3 BoundsMin;
-    public Vector3 BoundsMax;
+    public static readonly Vector3 BoundsMin = new(-1024);
+    public static readonly Vector3 BoundsMax = new(1024);
     public int NumTilesX;
     public int NumTilesZ;
     public Navmesh Navmesh; // should not be accessed while building tiles
@@ -52,8 +52,6 @@ public class NavmeshBuilder
         Scene = new(scene);
         customization.CustomizeScene(Scene);
 
-        BoundsMin = new(-1024);
-        BoundsMax = new(1024);
         NumTilesX = NumTilesZ = Settings.NumTiles[0];
         Service.Log.Debug($"starting building {NumTilesX}x{NumTilesZ} navmesh, customization = {customization.GetType()} v{customization.Version} (cache v{navmeshVersion})");
 
