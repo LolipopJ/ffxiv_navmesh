@@ -8,6 +8,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- Fixed out-of-bounds writes during flight mesh generation. Existing meshes will rebuild on next load.
 - `movedir` and `flydir` now follow the player's facing direction.
 - Custom builds no longer replace the active mesh after a zone change or reload.
 - Manual reload and rebuild work with automatic loading disabled.
