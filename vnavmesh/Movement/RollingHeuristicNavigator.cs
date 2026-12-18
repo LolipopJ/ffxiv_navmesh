@@ -36,8 +36,7 @@ public sealed class MacroRoute
 public readonly record struct SteeringDecision(
 	Vector3 SteerTarget,
 	float AdaptiveTurnSpeedDeg,
-	bool ReachedDestination,
-	bool RequestGlobalReplan
+	bool ReachedDestination
 );
 
 /// <summary>
@@ -96,7 +95,7 @@ public sealed class RollingHeuristicNavigator
 	{
 		var route = ActiveRoute;
 		if (route == null || route.Waypoints.Count == 0)
-			return new SteeringDecision(playerPos, BaseTurnSpeedDeg, true, false);
+			return new SteeringDecision(playerPos, BaseTurnSpeedDeg, true);
 
 		var waypoints = route.Waypoints;
 		var isGround = !route.IsFlying;
@@ -117,7 +116,7 @@ public sealed class RollingHeuristicNavigator
 			var reachRadius = waypoints.Count == 1 ? MathF.Max(waypointTolerance, route.DestinationTolerance) : waypointTolerance;
 			var arrived = waypoints.Count == 1 && dist0 <= reachRadius;
 			var turnSpeed0 = dist0 < 2.5f ? float.PositiveInfinity : TightTurnSpeedDeg;
-			return new SteeringDecision(wp0, turnSpeed0, arrived, false);
+			return new SteeringDecision(wp0, turnSpeed0, arrived);
 		}
 
 		var horizon = ComputeHorizon(currentSpeed, isGround);
@@ -137,7 +136,7 @@ public sealed class RollingHeuristicNavigator
 			var reachRadius = waypoints.Count == 1 ? MathF.Max(waypointTolerance, route.DestinationTolerance) : waypointTolerance;
 			var arrived = waypoints.Count == 1 && dist0 <= reachRadius;
 			var turnSpeed0 = dist0 < 2.5f ? float.PositiveInfinity : TightTurnSpeedDeg;
-			return new SteeringDecision(wp0, turnSpeed0, arrived, false);
+			return new SteeringDecision(wp0, turnSpeed0, arrived);
 		}
 
 		var wp0Now = waypoints[0].Position;
@@ -172,7 +171,7 @@ public sealed class RollingHeuristicNavigator
 		else if (wallClearance < 1.5f)
 			adaptiveTurn = MathF.Max(adaptiveTurn, TightTurnSpeedDeg);
 
-		return new SteeringDecision(goal, adaptiveTurn, reached, false);
+		return new SteeringDecision(goal, adaptiveTurn, reached);
 	}
 
 	private static int FindBarrierIndex(List<Waypoint> waypoints, Vector3 playerPos)

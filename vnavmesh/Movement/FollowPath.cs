@@ -25,7 +25,6 @@ public class FollowPath : IDisposable
 	public List<Waypoint> Waypoints = [];
 	internal int RequestGeneration { get; private set; }
 	internal GroundPolicy Policy { get; private set; }
-	public int PathGeneration { get; private set; }
 	public Vector3? CurrentLocalGoal => _navigator.CurrentLocalGoal;
 	public bool IsInSpecialPath =>
 		(Waypoints.Count > 0 && Waypoints[0].Type is Navmesh.AreaId.ClientPath or Navmesh.AreaId.ClientPathEnd or Navmesh.AreaId.Warp)
@@ -132,7 +131,6 @@ public class FollowPath : IDisposable
 			if (hadWaypoints)
 			{
 				_actions.End();
-				++PathGeneration;
 				OriginalDestination = null;
 				_navigator.Reset();
 			}
@@ -195,7 +193,6 @@ public class FollowPath : IDisposable
 				{
 					_actions.End();
 					Waypoints.Clear();
-					++PathGeneration;
 					OriginalDestination = null;
 					_navigator.Reset();
 					_movement.Enabled = _camera.Enabled = false;
@@ -203,13 +200,6 @@ public class FollowPath : IDisposable
 					_camera.SpeedH = _camera.SpeedV = default;
 					_movement.DesiredPosition = player.Position;
 					UpdateSharedState(false);
-					return;
-				}
-				if (decision.RequestGlobalReplan)
-				{
-					var destinationPos = OriginalDestination ?? Waypoints[^1].Position;
-					Stop();
-					OnStuck?.Invoke(destinationPos, !IgnoreDeltaY, DestinationTolerance);
 					return;
 				}
 				steerTarget = decision.SteerTarget;
@@ -297,7 +287,6 @@ public class FollowPath : IDisposable
 		_actions.End();
 		++RequestGeneration;
 		_movement.Enabled = _camera.Enabled = false;
-		++PathGeneration;
 		OriginalDestination = null;
 		_navigator.Reset();
 		UpdateSharedState(false);
@@ -335,7 +324,6 @@ public class FollowPath : IDisposable
 		++RequestGeneration;
 		Policy = policy;
 		_millisecondsWithNoSignificantMovement = 0;
-		++PathGeneration;
 		OriginalDestination = route.OriginalDestination;
 		UpdateSharedState(route.Waypoints.Count > 0);
 		Waypoints = route.Waypoints;
@@ -353,7 +341,6 @@ public class FollowPath : IDisposable
 	{
 		_actions.End();
 		++RequestGeneration;
-		++PathGeneration;
 		OriginalDestination = null;
 		_probe.Bind(navmesh);
 		_navigator.Reset();

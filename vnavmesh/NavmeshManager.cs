@@ -42,10 +42,8 @@ public sealed class NavmeshManager : IDisposable
 	private Task _lastLoadQueryTask; // we limit the concurrency to max 1 running task (otherwise we'd need multiple Query objects, which aren't lightweight); note that each task completes on main thread!
 
 	private int _numPublicPathfinds;
-	private int _numBackgroundPathfinds;
 	public bool PathfindInProgress => Volatile.Read(ref _numPublicPathfinds) > 0;
 	public int NumQueuedPathfindRequests => Math.Max(0, Volatile.Read(ref _numPublicPathfinds) - 1);
-	internal bool HasAnyActivePathfinds => Volatile.Read(ref _numPublicPathfinds) + Volatile.Read(ref _numBackgroundPathfinds) > 0;
 
 	private DirectoryInfo _cacheDir;
 	private bool _disposed;
@@ -276,7 +274,7 @@ public sealed class NavmeshManager : IDisposable
 
 	public void CancelAllQueries()
 	{
-		if (_disposed || _currentCTS == null || !HasAnyActivePathfinds)
+		if (_disposed || _currentCTS == null || !PathfindInProgress)
 			return;
 
 		var oldQueryCts = _queryCTS;
@@ -289,7 +287,7 @@ public sealed class NavmeshManager : IDisposable
 		}
 	}
 
-	public Task<MacroRoute> QueryRoute(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowVariety = false, bool isBackground = false, float naturalness = 0)
+	public Task<MacroRoute> QueryRoute(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowVariety = false, float naturalness = 0)
 	{
 		if (_currentCTS == null || _queryCTS == null)
 			throw new Exception($"Can't initiate query - navmesh is not loaded");
@@ -300,10 +298,7 @@ public sealed class NavmeshManager : IDisposable
 
 		// task can be cancelled by navmesh reload (_currentCTS), query-only cancellation (_queryCTS), or external token
 		var combined = CancellationTokenSource.CreateLinkedTokenSource(_queryCTS.Token, externalCancel);
-		if (isBackground)
-			Interlocked.Increment(ref _numBackgroundPathfinds);
-		else
-			Interlocked.Increment(ref _numPublicPathfinds);
+		Interlocked.Increment(ref _numPublicPathfinds);
 		var task = ExecuteWhenIdle(async cancel =>
 		{
 			LogInfo($"Kicking off pathfind from {from} to {to}");
@@ -351,19 +346,10 @@ public sealed class NavmeshManager : IDisposable
 		}, combined.Token);
 		_ = task.ContinueWith(_ =>
 		{
-			if (isBackground)
-				Interlocked.Decrement(ref _numBackgroundPathfinds);
-			else
-				Interlocked.Decrement(ref _numPublicPathfinds);
+			Interlocked.Decrement(ref _numPublicPathfinds);
 			combined.Dispose();
 		}, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 		return task;
-	}
-
-	public async Task<List<Waypoint>> QueryPath(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowVariety = false, bool isBackground = false)
-	{
-		var route = await QueryRoute(from, to, flying, range, externalCancel, avoidCenter, avoidRadius, allowVariety, isBackground);
-		return route.Waypoints;
 	}
 
 	public async Task<List<Vector3>> QueryPathBasic(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0)

@@ -450,17 +450,6 @@ public class NavmeshQuery
 		return MathF.Abs(snappedFrom.Y - to.Y) <= 1.5f;
 	}
 
-	public bool HasVolumeLineOfSight(Vector3 from, Vector3 to)
-	{
-		if (VolumeQuery == null)
-			return false;
-		var startVoxel = FindNearestVolumeVoxel(from);
-		var endVoxel = FindNearestVolumeVoxel(to);
-		if (startVoxel == VoxelMap.InvalidVoxel || endVoxel == VoxelMap.InvalidVoxel)
-			return false;
-		return VoxelSearch.LineOfSight(VolumeQuery.Volume, startVoxel, endVoxel, from, to);
-	}
-
 	internal static float DistanceXZ(Vector3 a, Vector3 b)
 	{
 		var dx = a.X - b.X;
