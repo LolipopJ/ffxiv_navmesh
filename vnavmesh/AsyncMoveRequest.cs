@@ -20,23 +20,19 @@ public class AsyncMoveRequest : IDisposable
 		_manager = manager;
 		_follow = follow;
 
-		_follow.OnStuck += (dest, fly, range) =>
-		{
-			if (!Service.Config.RetryOnStuck)
-				return;
+		_follow.OnStuck += OnStuck;
+	}
+
+	private void OnStuck(Vector3 dest, bool fly, float range)
+	{
+		if (Service.Config.RetryOnStuck)
 			Queue(dest, fly, range, _follow.Policy with { Actions = false, Optimize = false });
-		};
 	}
 
 	public void Dispose()
 	{
-		if (_pendingTask != null)
-		{
-			if (!_pendingTask.IsCompleted)
-				_pendingTask.Wait();
-			_pendingTask.Dispose();
-			_pendingTask = null;
-		}
+		_follow.OnStuck -= OnStuck;
+		_pendingTask = null;
 	}
 
 	public void Update()

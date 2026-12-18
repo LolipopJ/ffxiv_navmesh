@@ -344,8 +344,10 @@ public sealed class NavmeshManager : IDisposable
 			Log($"Pathfinding done: {route.Waypoints.Count} waypoints");
 			return route;
 		}, combined.Token);
-		_ = task.ContinueWith(_ =>
+		_ = task.ContinueWith(completed =>
 		{
+			// The movement requester may have been disposed before the query finished.
+			_ = completed.Exception;
 			Interlocked.Decrement(ref _numPublicPathfinds);
 			combined.Dispose();
 		}, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
