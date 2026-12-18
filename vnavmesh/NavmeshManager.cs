@@ -309,7 +309,7 @@ public sealed class NavmeshManager : IDisposable
 					? new NavmeshQuery.AvoidRadiusFilter(center, avoidRadius)
 					: null;
 				var ground = Query.PathfindGroundRoute(from, to, UseRaycasts, UseStringPulling, range, combined.Token, filter, routeToleranceRatio: effectiveTolerance, avoidCenter: activeAvoidCenter, avoidRadius: avoidRadius);
-				if (naturalness > 0 && activeAvoidCenter == null && Navmesh != null)
+				if ((naturalness > 0 || effectiveTolerance > 0) && activeAvoidCenter == null && Navmesh != null)
 					GroundRouteOptimizer.Optimize(ground, Navmesh, naturalness, effectiveTolerance, combined.Token);
 				return ground;
 			}, combined.Token);

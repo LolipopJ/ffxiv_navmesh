@@ -11,6 +11,7 @@ namespace Navmesh.Movement;
 public readonly record struct Waypoint(Vector3 Position, Navmesh.AreaId Type)
 {
 	internal float BypassClearance { get; init; }
+	internal bool IsSoftGuide { get; init; }
 	public Waypoint(Vector3 Position) : this(Position, Navmesh.AreaId.Default) { }
 }
 

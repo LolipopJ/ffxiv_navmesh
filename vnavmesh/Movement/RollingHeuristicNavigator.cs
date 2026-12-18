@@ -100,7 +100,7 @@ public sealed class RollingHeuristicNavigator
 
 		var waypoints = route.Waypoints;
 		var isGround = !route.IsFlying;
-		var barrierIdx = FindBarrierIndex(waypoints);
+		var barrierIdx = FindBarrierIndex(waypoints, playerPos);
 
 		// First, prune any leading waypoints that are already behind the player along the path
 		// (e.g. pathfind start position or already-passed intermediate nodes).
@@ -175,11 +175,13 @@ public sealed class RollingHeuristicNavigator
 		return new SteeringDecision(goal, adaptiveTurn, reached, false);
 	}
 
-	private static int FindBarrierIndex(List<Waypoint> waypoints)
+	private static int FindBarrierIndex(List<Waypoint> waypoints, Vector3 playerPos)
 	{
 		for (int i = 0; i < waypoints.Count; ++i)
 		{
-			if (waypoints[i].Type != Navmesh.AreaId.Default)
+			// Inside the guide radius normal clearance-checked lookahead can round the bend.
+			if (waypoints[i].Type != Navmesh.AreaId.Default ||
+				(waypoints[i].IsSoftGuide && NavmeshQuery.DistanceXZ(playerPos, waypoints[i].Position) > 4f))
 				return i;
 		}
 		return waypoints.Count - 1;

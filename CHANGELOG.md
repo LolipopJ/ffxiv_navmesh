@@ -8,28 +8,25 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Added
 
-- Add optional humanized ground movement with earlier turns, jumps, weaving and pauses.
-- Add cancellable navmesh builds via the top-bar Cancel button, `/vnav cancel`, or IPC; cancelled zones stay idle until manually reloaded/rebuilt or entering another zone.
-- Add resumable build progress so interrupted or zone-switched builds continue where they left off on next load, automatically rebuilding from scratch when mesh settings change.
-- Add persistent custom navmesh settings with presets (`Default`, `Stable Direct`, `Natural Variety`, `High Variety`), per-zone override support, outdated-mesh rebuild prompts, and `/vnav rebuildall` to clear cache and rebuild.
-- Add path randomization and smoothing options: periodic replanning, ground route variation, corner clearance, flying cruise altitude bias, corner-cut smoothing, turn-rate smoothing, and an option to apply route variation to IPC pathfinding.
+- Add English, Simplified Chinese, and Traditional Chinese localization for the UI, DTR bar, command help, and settings, with automatic Dalamud language detection.
+- Add `Heuristic (Natural)` navigation mode alongside `Classic (Shortest)`, with configurable `Route variety (%)` for alternate ground roads, open-area bends, smooth lookahead steering, and flying variation, plus an option to apply route variety to IPC pathfinding.
+- Add optional humanized ground movement (separately toggleable for local and third-party movement) with earlier turns, jumps, weaving, steering drift, pauses, optional temporary manual takeoff for mounted jumps, and personality generation/reset.
+- Add cancellable and resumable navmesh builds via the top-bar `Cancel` button, `/vnav cancel`, or `Nav.CancelBuild` IPC; interrupted or zone-switched builds resume automatically and rebuild from scratch when mesh settings change.
+- Add persistent custom navmesh settings with presets (`Default`, `Stable Direct`, `Natural Variety`, `High Variety`), per-zone override preservation, outdated-mesh rebuild prompts, and `/vnav rebuildall` to clear cache and rebuild.
 
 ### Changed
 
-- Consolidate zone status, build progress, and `Reload` / `Rebuild` / `Clear cache & rebuild` controls into a unified top bar in the main window.
-- Clarify that edits in the Navmesh Custom tab are temporary debug overrides, with quick buttons to import from or save to Config settings.
-- Keep basic mesh status (`Ready` / build percentage) visible in the DTR bar when detailed query status is disabled, appending `Pathfinding` / `Moving` as needed.
-- Rename `Randomness Multiplier` to `Flying randomness multiplier` and move game collision visualization into the Collision debug tab.
-- Improve ground path randomization for smoother, more natural routes without abrupt zigzags or shortcuts.
+- Consolidate zone status, build progress, and `Reload` / `Rebuild` / `Clear cache & rebuild` / `Cancel` controls into a unified top bar in the main window.
+- Replace `Randomness Multiplier` with the unified `Navigation mode` and `Route variety (%)` controls, and improve settings tooltips.
+- Clarify that edits in the `Navmesh custom` tab are temporary debug builds with `Import from config` / `Save to config` buttons, and move game collision visualization into the `Collision` debug tab.
+- Keep basic mesh status (`Ready` / `Cancelled` / build percentage) visible in the DTR bar when detailed query status is disabled, appending `Pathfinding` / `Moving` as needed.
 
 ### Fixed
 
-- Reduce wall-hugging and unnecessary turns on open ground. Characters can now skip detour points when there is enough room to pass safely.
-- Prevent debug-only custom navmesh builds from unintentionally overwriting the active navmesh or freezing the UI when cancelled.
 - Fix stuck detection timing and default speed threshold so movement recovery triggers reliably.
-- Replace the hardcoded bitmap export path in Navmesh Manager with an editable path defaulting to the plugin config folder.
-- Enforce valid ranges and automatic snapping for custom navmesh settings to prevent broken meshes or disconnected tiles, and improve Recast parameter tooltips.
-- Render 3D preview lines for the `Pathfind` test button in the Navmesh Custom tab, and properly disable custom property controls when custom settings are turned off.
-- Prevent background path replanning from affecting external pathfinding status counters or cutting corners into walls, and keep `PathfindCancelAll` IPC from triggering a full navmesh reload.
+- Prevent `Nav.PathfindCancelAll` IPC from triggering a full navmesh reload.
+- Prevent debug-only custom navmesh builds from overwriting the active navmesh or freezing the UI when cancelled, add 3D preview lines for the `Pathfind` test button, and properly disable custom property controls when custom settings are turned off.
+- Replace the hardcoded bitmap export path in `Navmesh manager` with an editable path defaulting to the plugin config folder.
+- Enforce valid ranges and automatic alignment for custom navmesh settings to prevent broken meshes or disconnected zones.
 
 [unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/commits/master
