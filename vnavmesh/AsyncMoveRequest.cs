@@ -70,6 +70,9 @@ public class AsyncMoveRequest : IDisposable
 			return false;
 		}
 
+		if (!_manager.IsReady)
+			return false;
+
 		var toleranceStr = range > 0 ? $" within {range}y" : "";
 		Service.Log.Info($"Queueing {(fly ? "fly" : "move")}-to {dest:f3}{toleranceStr}");
 		_policy = policy;

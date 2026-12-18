@@ -25,6 +25,8 @@ public sealed class NavmeshManager : IDisposable
 	public string CurrentKey { get; private set; } = ""; // unique string representing currently loaded navmesh
 	public Navmesh? Navmesh { get; private set; }
 	public NavmeshQuery? Query { get; private set; }
+	// Mesh and query references can outlive a clear request or still be undergoing pruning.
+	public bool IsReady { get; private set; }
 	public event Action<Navmesh?, NavmeshQuery?>? OnNavmeshChanged;
 
 	private volatile float _loadTaskProgress = -1;
@@ -174,6 +176,7 @@ public sealed class NavmeshManager : IDisposable
 				if (ff.TryLookup(scene.TerritoryID, out var points))
 					Prune(points);
 
+				IsReady = true;
 				OnNavmeshChanged?.Invoke(Navmesh, Query);
 			}, cts.Token);
 		}
@@ -234,6 +237,7 @@ public sealed class NavmeshManager : IDisposable
 				return;
 			Navmesh = mesh;
 			Query = new(Navmesh);
+			IsReady = true;
 			Log($"Mesh replaced");
 			OnNavmeshChanged?.Invoke(Navmesh, Query);
 		}, cts.Token);
@@ -455,6 +459,7 @@ public sealed class NavmeshManager : IDisposable
 
 		var cts = _currentCTS;
 		var queryCts = _queryCTS;
+		IsReady = false;
 		_currentCTS = null;
 		_queryCTS = null;
 		_loadTaskPending = false;

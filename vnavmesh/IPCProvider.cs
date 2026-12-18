@@ -14,7 +14,7 @@ class IPCProvider : IDisposable
 
 	public IPCProvider(NavmeshManager navmeshManager, FollowPath followPath, AsyncMoveRequest move, MainWindow mainWindow, DTRProvider dtr)
 	{
-		RegisterFunc("Nav.IsReady", () => navmeshManager.Navmesh != null);
+		RegisterFunc("Nav.IsReady", () => navmeshManager.IsReady);
 		RegisterFunc("Nav.BuildProgress", () => navmeshManager.LoadTaskProgress);
 		RegisterFunc("Nav.Reload", () => navmeshManager.Reload(true));
 		RegisterFunc("Nav.Rebuild", () => navmeshManager.Reload(false));

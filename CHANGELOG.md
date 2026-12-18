@@ -8,6 +8,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- SimpleMove requests now return false while navigation is loading or after cancellation, consistent with Nav.IsReady.
 - The four coordinate commands show usage unless given exactly three finite numbers.
 - Pausing movement prevents automatic takeoff and keeps the route from timing out as stuck.
 
