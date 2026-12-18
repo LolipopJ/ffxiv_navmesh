@@ -35,6 +35,7 @@ public class Config
     public NavigationMode NavMode = NavigationMode.Heuristic;
     public float RouteVarietyPercent = 10f;
     public bool ApplyVarietyToIpcPathfind = true;
+    public HumanizationSettings Humanization = HumanizationSettings.Create();
 
     internal float VarietyFactor => NavMode == NavigationMode.Heuristic ? Math.Clamp(RouteVarietyPercent / 20f, 0f, 1f) : 0f;
     internal float RouteToleranceRatio => NavMode == NavigationMode.Heuristic ? Math.Clamp(RouteVarietyPercent / 100f, 0f, 0.20f) : 0f;
@@ -291,6 +292,12 @@ public class Config
         if (ImGui.Checkbox($"{Loc.T("config.apply_perturbation_to_ipc")}###apply_variety_to_ipc", ref ApplyVarietyToIpcPathfind))
             NotifyModified();
         ImGuiComponents.HelpMarker(Loc.T("config.apply_perturbation_to_ipc.help"));
+
+        using (ImRaii.Disabled(NavMode != NavigationMode.Heuristic))
+        {
+            if (Humanization.Draw())
+                NotifyModified();
+        }
     }
 
     private static string GetNavModeLabel(NavigationMode mode) => mode switch

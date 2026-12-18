@@ -8,6 +8,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Added
 
+- Add optional humanized ground movement with earlier turns, jumps, weaving and pauses.
 - Add cancellable navmesh builds via the top-bar Cancel button, `/vnav cancel`, or IPC; cancelled zones stay idle until manually reloaded/rebuilt or entering another zone.
 - Add resumable build progress so interrupted or zone-switched builds continue where they left off on next load, automatically rebuilding from scratch when mesh settings change.
 - Add persistent custom navmesh settings with presets (`Default`, `Stable Direct`, `Natural Variety`, `High Variety`), per-zone override support, outdated-mesh rebuild prompts, and `/vnav rebuildall` to clear cache and rebuild.

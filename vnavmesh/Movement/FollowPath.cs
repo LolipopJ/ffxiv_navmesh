@@ -10,6 +10,7 @@ namespace Navmesh.Movement;
 
 public readonly record struct Waypoint(Vector3 Position, Navmesh.AreaId Type)
 {
+	internal bool ComfortTurn { get; init; }
 	public Waypoint(Vector3 Position) : this(Position, Navmesh.AreaId.Default) { }
 }
 
@@ -21,6 +22,8 @@ public class FollowPath : IDisposable
 	public float DestinationTolerance = 0;
 	public Vector3? OriginalDestination { get; private set; }
 	public List<Waypoint> Waypoints = [];
+	internal int RequestGeneration { get; private set; }
+	internal GroundPolicy Policy { get; private set; }
 	public int PathGeneration { get; private set; }
 	public Vector3? CurrentLocalGoal => _navigator.CurrentLocalGoal;
 	public bool IsInSpecialPath =>
@@ -31,6 +34,7 @@ public class FollowPath : IDisposable
 	private NavmeshManager _manager;
 	private OverrideCamera _camera = new();
 	private OverrideMovement _movement = new();
+	private readonly GroundActions _actions = new();
 	private LocalNavProbe _probe = new();
 	private RollingHeuristicNavigator _navigator = new();
 	private NavProfile _sessionProfile = NavProfile.CreateRandom();
@@ -57,6 +61,7 @@ public class FollowPath : IDisposable
 
 	public void Dispose()
 	{
+		_actions.End();
 		UpdateSharedState(false);
 		_dalamud.RelinquishData(_sharedPathTag);
 		_manager.OnNavmeshChanged -= OnNavmeshChanged;
@@ -69,6 +74,9 @@ public class FollowPath : IDisposable
 	public void Update(IFramework fwk)
 	{
 		var player = Service.ObjectTable.LocalPlayer;
+		var actions = Policy.Actions && Policy.Enabled && MovementAllowed && player != null && Waypoints.Count > 0
+			&& !Service.Condition.Any(ConditionFlag.InFlight, ConditionFlag.Diving);
+		_actions.UpdateSetting(actions && !Policy.FieldOperation);
 		if (player == null)
 			return;
 
@@ -122,6 +130,7 @@ public class FollowPath : IDisposable
 		{
 			if (hadWaypoints)
 			{
+				_actions.End();
 				++PathGeneration;
 				OriginalDestination = null;
 				_navigator.Reset();
@@ -135,7 +144,9 @@ public class FollowPath : IDisposable
 			return;
 		}
 
-		if (Service.Config.StopOnStuck && posPreviousFrame.HasValue && dt > 0f)
+		if (_actions.Paused)
+			_millisecondsWithNoSignificantMovement = 0;
+		else if (Service.Config.StopOnStuck && posPreviousFrame.HasValue && dt > 0f)
 		{
 			if (currentSpeed <= Service.Config.StuckTolerance)
 				_millisecondsWithNoSignificantMovement += fwk.UpdateDelta.TotalMilliseconds;
@@ -181,6 +192,7 @@ public class FollowPath : IDisposable
 				var decision = _navigator.Update(player.Position, fwd, currentSpeed, dt, Tolerance, _probe);
 				if (decision.ReachedDestination)
 				{
+					_actions.End();
 					Waypoints.Clear();
 					++PathGeneration;
 					OriginalDestination = null;
@@ -208,9 +220,18 @@ public class FollowPath : IDisposable
 			_navigator.Reset();
 		}
 
+		if (Policy.Actions)
+		{
+			var ordinary = Waypoints[0].Type is Navmesh.AreaId.Default or Navmesh.AreaId.None;
+			var closeToGoal = NavmeshQuery.DistanceXZ(player.Position, Waypoints[^1].Position) < DestinationTolerance + MathF.Max(6f, currentSpeed);
+			if (_actions.Update(_manager.Navmesh, player.Position, ref steerTarget, currentSpeed, dt,
+				actions && ordinary && !closeToGoal && !_movement.UserInput, Policy.FieldOperation))
+				ExecuteJump();
+		}
 		OverrideAFK.ResetTimers();
 		_movement.Enabled = MovementAllowed;
 		var nextWaypointPos = Waypoints[0].Position;
+		_movement.Paused = _actions.Paused;
 		_movement.DesiredPosition = steerTarget;
 		_movement.TurnSmoothSpeedDeg = turnSpeedDeg;
 		_movement.IsFinalWaypoint = Waypoints.Count == 1;
@@ -226,7 +247,7 @@ public class FollowPath : IDisposable
 			}
 		}
 
-		_camera.Enabled = Service.Config.AlignCameraToMovement;
+		_camera.Enabled = !_actions.Paused && Service.Config.AlignCameraToMovement;
 		_camera.SpeedH = _camera.SpeedV = 360.Degrees();
 		var cameraDir = _movement.SmoothedDirectionH ?? Angle.FromDirectionXZ(steerTarget - player.Position);
 		_camera.DesiredAzimuth = cameraDir + 180.Degrees();
@@ -272,6 +293,9 @@ public class FollowPath : IDisposable
 
 	public void Stop()
 	{
+		_actions.End();
+		++RequestGeneration;
+		_movement.Enabled = _camera.Enabled = false;
 		++PathGeneration;
 		OriginalDestination = null;
 		_navigator.Reset();
@@ -293,7 +317,7 @@ public class FollowPath : IDisposable
 		}
 	}
 
-	public void Move(List<Waypoint> waypoints, bool ignoreDeltaY, float destTolerance = 0, Vector3? originalDestination = null)
+	public void Move(List<Waypoint> waypoints, bool ignoreDeltaY, float destTolerance = 0, Vector3? originalDestination = null, bool ipc = false)
 	{
 		MoveRoute(new MacroRoute
 		{
@@ -301,25 +325,33 @@ public class FollowPath : IDisposable
 			IsFlying = !ignoreDeltaY,
 			OriginalDestination = originalDestination ?? (waypoints.Count > 0 ? waypoints[^1].Position : default),
 			DestinationTolerance = destTolerance,
-		});
+		}, GroundPolicy.Start(!ignoreDeltaY, ipc, suppliedPath: true));
 	}
 
-	public void MoveRoute(MacroRoute route)
+	internal void MoveRoute(MacroRoute route, GroundPolicy policy)
 	{
+		_actions.End();
+		++RequestGeneration;
+		Policy = policy;
+		_millisecondsWithNoSignificantMovement = 0;
 		++PathGeneration;
 		OriginalDestination = route.OriginalDestination;
-		UpdateSharedState(true);
+		UpdateSharedState(route.Waypoints.Count > 0);
 		Waypoints = route.Waypoints;
 		IgnoreDeltaY = !route.IsFlying;
 		DestinationTolerance = route.DestinationTolerance;
 		if (Service.Config.NavMode == NavigationMode.Heuristic && route.Waypoints.Count > 0)
-			_navigator.AttachRoute(route, _sessionProfile);
+			_navigator.AttachRoute(route, policy.Optimize && policy.Enabled
+				? NavProfile.CreateRandom(Service.Config.Humanization.Seed)
+				: _sessionProfile);
 		else
 			_navigator.Reset();
 	}
 
 	private void OnNavmeshChanged(Navmesh? navmesh, NavmeshQuery? query)
 	{
+		_actions.End();
+		++RequestGeneration;
 		++PathGeneration;
 		OriginalDestination = null;
 		_probe.Bind(navmesh);

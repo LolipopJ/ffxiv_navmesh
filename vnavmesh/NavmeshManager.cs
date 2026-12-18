@@ -256,7 +256,7 @@ public sealed class NavmeshManager : IDisposable
 		}
 	}
 
-	public Task<MacroRoute> QueryRoute(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowVariety = false, bool isBackground = false)
+	public Task<MacroRoute> QueryRoute(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowVariety = false, bool isBackground = false, float naturalness = 0)
 	{
 		if (_currentCTS == null || _queryCTS == null)
 			throw new Exception($"Can't initiate query - navmesh is not loaded");
@@ -308,7 +308,10 @@ public sealed class NavmeshManager : IDisposable
 				IDtQueryFilter? filter = activeAvoidCenter is { } center && (forceAvoidFilter || NavmeshQuery.SegmentEntersAvoid(from, to, center, avoidRadius))
 					? new NavmeshQuery.AvoidRadiusFilter(center, avoidRadius)
 					: null;
-				return Query.PathfindGroundRoute(from, to, UseRaycasts, UseStringPulling, range, combined.Token, filter, routeToleranceRatio: effectiveTolerance, avoidCenter: activeAvoidCenter, avoidRadius: avoidRadius);
+				var ground = Query.PathfindGroundRoute(from, to, UseRaycasts, UseStringPulling, range, combined.Token, filter, routeToleranceRatio: effectiveTolerance, avoidCenter: activeAvoidCenter, avoidRadius: avoidRadius);
+				if (naturalness > 0 && activeAvoidCenter == null && Navmesh != null)
+					GroundRouteOptimizer.Optimize(ground, Navmesh, naturalness, effectiveTolerance, combined.Token);
+				return ground;
 			}, combined.Token);
 			Log($"Pathfinding done: {route.Waypoints.Count} waypoints");
 			return route;

@@ -12,13 +12,14 @@ public readonly record struct NavProfile(
 	int NoiseSeed
 )
 {
-	public static NavProfile CreateRandom()
+	public static NavProfile CreateRandom(int? seed = null)
 	{
-		var side = Random.Shared.Next(2) == 0 ? -1 : 1;
-		var laneBias = side * (0.15f + Random.Shared.NextSingle() * 0.45f);
-		var comfortWall = 0.9f + Random.Shared.NextSingle() * 0.9f;
-		var horizonScale = 0.85f + Random.Shared.NextSingle() * 0.40f;
-		return new NavProfile(side, laneBias, comfortWall, horizonScale, Random.Shared.Next());
+		var random = seed.HasValue ? new Random(seed.Value) : Random.Shared;
+		var side = random.Next(2) == 0 ? -1 : 1;
+		var laneBias = side * (0.15f + random.NextSingle() * 0.45f);
+		var comfortWall = 0.9f + random.NextSingle() * 0.9f;
+		var horizonScale = 0.85f + random.NextSingle() * 0.40f;
+		return new NavProfile(side, laneBias, comfortWall, horizonScale, random.Next());
 	}
 }
 
@@ -178,7 +179,7 @@ public sealed class RollingHeuristicNavigator
 	{
 		for (int i = 0; i < waypoints.Count; ++i)
 		{
-			if (waypoints[i].Type != Navmesh.AreaId.Default)
+			if (waypoints[i].ComfortTurn || waypoints[i].Type != Navmesh.AreaId.Default)
 				return i;
 		}
 		return waypoints.Count - 1;
@@ -357,7 +358,7 @@ public sealed class RollingHeuristicNavigator
 		}
 
 		// In tight spaces or when variety is 0%, skip lateral lane offsets and follow the smooth sightline.
-		var variety = Service.Config.VarietyFactor;
+		var variety = waypoints[barrierIdx].ComfortTurn ? 0f : Service.Config.VarietyFactor;
 		if (!isGround || variety <= 0.001f || wallClearance < 1.5f || !probe.HasMesh)
 		{
 			if (wallClearance < 1.5f)

@@ -44,6 +44,7 @@ public unsafe class OverrideMovement : IDisposable
     }
 
     public bool IgnoreUserInput; // if true - override even if user tries to change camera orientation, otherwise override only if user does nothing
+    public bool Paused;
     public Vector3 DesiredPosition;
     public bool IsFinalWaypoint;
     public float TurnSmoothSpeedDeg = float.PositiveInfinity;
@@ -129,6 +130,8 @@ public unsafe class OverrideMovement : IDisposable
         if (player == null)
             return null;
 
+        if (Paused)
+            return null;
         var dist = DesiredPosition - player.Position;
         if (dist.LengthSquared() <= Precision * Precision)
             return null;

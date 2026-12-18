@@ -12,7 +12,18 @@ namespace Navmesh.Movement;
 /// </summary>
 public sealed class LocalNavProbe
 {
-	private readonly NavmeshQuery.FloodFillAwareFilter _reachableFilter = new();
+	private sealed class OrdinaryGround : NavmeshQuery.FloodFillAwareFilter
+	{
+		public override bool PassFilter(long refs, DtMeshTile tile, DtPoly poly)
+			=> poly.GetArea() == (int)Navmesh.AreaId.Default && base.PassFilter(refs, tile, poly);
+	}
+
+	private readonly NavmeshQuery.FloodFillAwareFilter _reachableFilter;
+
+	public LocalNavProbe(bool ordinaryOnly = false)
+	{
+		_reachableFilter = ordinaryOnly ? new OrdinaryGround() : new NavmeshQuery.FloodFillAwareFilter();
+	}
 	private readonly RcVec3f _snapExtent = new(1.5f, 2.5f, 1.5f);
 	private Navmesh? _navmesh;
 	private DtNavMeshQuery? _meshQuery;
@@ -59,6 +70,8 @@ public sealed class LocalNavProbe
 			return false;
 
 		var snappedFrom = snappedFromRc.RecastToSystem();
+		if (_reachableFilter is OrdinaryGround && NavmeshQuery.DistanceXZ(snappedFrom, from) > 0.1f)
+			return false;
 		if (MathF.Abs(snappedFrom.Y - from.Y) > 2.0f)
 			return false;
 

@@ -10,6 +10,8 @@ public class AsyncMoveRequest : IDisposable
 	private NavmeshManager _manager;
 	private FollowPath _follow;
 	private Task<MacroRoute>? _pendingTask;
+	private GroundPolicy _policy;
+	private int _generation;
 
 	public bool TaskInProgress => _pendingTask != null;
 
@@ -22,7 +24,7 @@ public class AsyncMoveRequest : IDisposable
 		{
 			if (!Service.Config.RetryOnStuck)
 				return;
-			MoveTo(dest, fly, range);
+			Queue(dest, fly, range, _follow.Policy with { Actions = false, Optimize = false });
 		};
 	}
 
@@ -44,7 +46,9 @@ public class AsyncMoveRequest : IDisposable
 			Service.Log.Information($"Pathfinding complete");
 			try
 			{
-				_follow.MoveRoute(_pendingTask.Result);
+				var route = _pendingTask.Result;
+				if (_generation == _follow.RequestGeneration)
+					_follow.MoveRoute(route, _policy);
 			}
 			catch (Exception ex)
 			{
@@ -55,7 +59,10 @@ public class AsyncMoveRequest : IDisposable
 		}
 	}
 
-	public bool MoveTo(Vector3 dest, bool fly, float range = 0)
+	public bool MoveTo(Vector3 dest, bool fly, float range = 0, bool ipc = false)
+		=> Queue(dest, fly, range, GroundPolicy.Start(fly, ipc));
+
+	private bool Queue(Vector3 dest, bool fly, float range, GroundPolicy policy)
 	{
 		if (_pendingTask != null)
 		{
@@ -65,7 +72,10 @@ public class AsyncMoveRequest : IDisposable
 
 		var toleranceStr = range > 0 ? $" within {range}y" : "";
 		Service.Log.Info($"Queueing {(fly ? "fly" : "move")}-to {dest:f3}{toleranceStr}");
-		_pendingTask = _manager.QueryRoute(Service.ObjectTable.LocalPlayer?.Position ?? default, dest, fly, range: range, allowVariety: true);
+		_policy = policy;
+		_generation = _follow.RequestGeneration;
+		var naturalness = policy.Optimize ? Math.Clamp(Service.Config.Humanization.Naturalness, 0, 100) / 100f : 0;
+		_pendingTask = _manager.QueryRoute(Service.ObjectTable.LocalPlayer?.Position ?? default, dest, fly, range: range, allowVariety: true, naturalness: naturalness);
 		return true;
 	}
 }

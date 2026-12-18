@@ -457,7 +457,7 @@ public class NavmeshQuery
 		return MathF.Sqrt(dx * dx + dz * dz);
 	}
 
-	private static float ComputePathLengthXZ(List<Waypoint> path)
+	internal static float ComputePathLengthXZ(List<Waypoint> path)
 	{
 		float total = 0f;
 		for (int i = 1; i < path.Count; ++i)

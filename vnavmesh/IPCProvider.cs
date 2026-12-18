@@ -39,7 +39,7 @@ class IPCProvider : IDisposable
 		RegisterFunc("Query.Mesh.PointOnFloor", (Vector3 p, bool allowUnlandable, float halfExtentXZ) => navmeshManager.Query?.FindPointOnFloor(p, halfExtentXZ, allowUnlandable));
 		RegisterFunc("Query.Mesh.FlagToPoint", () => navmeshManager.Query is { } q ? MapUtils.FlagToPoint(q) : null);
 
-		RegisterAction("Path.MoveTo", (List<Vector3> waypoints, bool fly) => followPath.Move(waypoints.Select(w => new Waypoint(w)).ToList(), !fly));
+		RegisterAction("Path.MoveTo", (List<Vector3> waypoints, bool fly) => followPath.Move(waypoints.Select(w => new Waypoint(w)).ToList(), !fly, ipc: true));
 		RegisterAction("Path.Stop", followPath.Stop);
 		RegisterFunc("Path.IsRunning", () => followPath.Waypoints.Count > 0);
 		RegisterFunc("Path.NumWaypoints", () => followPath.Waypoints.Count);
@@ -51,8 +51,8 @@ class IPCProvider : IDisposable
 		RegisterFunc("Path.GetTolerance", () => followPath.Tolerance);
 		RegisterAction("Path.SetTolerance", (float v) => followPath.Tolerance = v);
 
-		RegisterFunc("SimpleMove.PathfindAndMoveTo", (Vector3 dest, bool fly) => move.MoveTo(dest, fly));
-		RegisterFunc("SimpleMove.PathfindAndMoveCloseTo", (Vector3 dest, bool fly, float range) => move.MoveTo(dest, fly, range));
+		RegisterFunc("SimpleMove.PathfindAndMoveTo", (Vector3 dest, bool fly) => move.MoveTo(dest, fly, ipc: true));
+		RegisterFunc("SimpleMove.PathfindAndMoveCloseTo", (Vector3 dest, bool fly, float range) => move.MoveTo(dest, fly, range, ipc: true));
 		RegisterFunc("SimpleMove.PathfindInProgress", () => move.TaskInProgress);
 
 		RegisterFunc("Window.IsOpen", () => mainWindow.IsOpen);
