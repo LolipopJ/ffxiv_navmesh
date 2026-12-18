@@ -221,10 +221,14 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        var originActor = relativeToPlayer ? Service.ObjectTable.LocalPlayer : null;
-        var origin = originActor?.Position ?? new();
-        var offset = new Vector3(x, y, z);
-        _asyncMove.MoveTo(origin + offset, fly);
+        var destination = new Vector3(x, y, z);
+        if (relativeToPlayer)
+        {
+            if (Service.ObjectTable.LocalPlayer is not { } player)
+                return;
+            destination = player.Position + Vector3.Transform(destination, Matrix4x4.CreateRotationY(player.Rotation));
+        }
+        _asyncMove.MoveTo(destination, fly);
     }
 
     private void MoveFlagCommand(bool fly)
