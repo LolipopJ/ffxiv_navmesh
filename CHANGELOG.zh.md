@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [v2026.1218.0] - 2026-12-18
+
 ### 新增
 
 - 新增界面、DTR 状态栏、命令帮助与设置的英文、简体中文和繁体中文本地化支持，支持自动跟随 Dalamud 语言。
@@ -29,4 +31,5 @@
 - 移除「导航网格管理」页中写死的位图导出路径，改为默认指向插件配置目录的可编辑路径。
 - 加强自定义导航网格参数的范围校验与自动对齐，避免无效配置导致网格异常或区域断连。
 
-[unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/commits/master
+[unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/compare/v2026.1218.0...master
+[v2026.1218.0]: https://github.com/LolipopJ/ffxiv_navmesh/commits/v2026.1218.0

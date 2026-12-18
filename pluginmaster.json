@@ -1,1 +1,31 @@
-[]
+[
+  {
+    "Author": "veyn",
+    "Name": "vnavmesh",
+    "InternalName": "vnavmesh",
+    "AssemblyVersion": "2026.1218.0.0",
+    "Description": "[LolipopJ Edition] Utility to automatically move the character around in the world, skilfully avoiding any obstacles. More randomized movement patterns and better obstacle avoidance.",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/LolipopJ/ffxiv_navmesh",
+    "Tags": [
+      "movement",
+      "navigation",
+      "pathfinding",
+      "automation"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "IconUrl": "https://raw.githubusercontent.com/LolipopJ/ffxiv_navmesh/master/icon.png",
+    "Punchline": "Move around!",
+    "AcceptsFeedback": true,
+    "LastUpdate": 1797600793,
+    "Changelog": "Added: Add English, Simplified Chinese, and Traditional Chinese localization for the UI, DTR bar, command help, and settings, with automatic Dalamud language detection.\nAdded: Add Heuristic (Natural) navigation mode alongside Classic (Shortest), with configurable Route variety (%) for alternate ground roads, open-area bends, smooth lookahead steering, and flying variation, plus an option to apply route variety to IPC pathfinding.\nAdded: Add optional humanized ground movement (separately toggleable for local and third-party movement) with earlier turns, jumps, weaving, steering drift, pauses, optional temporary manual takeoff for mounted jumps, and personality generation/reset.\nAdded: Add cancellable and resumable navmesh builds via the top-bar Cancel button, /vnav cancel, or Nav.CancelBuild IPC; interrupted or zone-switched builds resume automatically and rebuild from scratch when mesh settings change.\nAdded: Add persistent custom navmesh settings with presets (Default, Stable Direct, Natural Variety, High Variety), per-zone override preservation, outdated-mesh rebuild prompts, and /vnav rebuildall to clear cache and rebuild.\nChanged: Consolidate zone status, build progress, and Reload / Rebuild / Clear cache & rebuild / Cancel controls into a unified top bar in the main window.\nChanged: Replace Randomness Multiplier with the unified Navigation mode and Route variety (%) controls, and improve settings tooltips.\nChanged: Clarify that edits in the Navmesh custom tab are temporary debug builds with Import from config / Save to config buttons, and move game collision visualization into the Collision debug tab.\nChanged: Keep basic mesh status (Ready / Cancelled / build percentage) visible in the DTR bar when detailed query status is disabled, appending Pathfinding / Moving as needed.\nFixed: Fix stuck detection timing and default speed threshold so movement recovery triggers reliably.\nFixed: Prevent Nav.PathfindCancelAll IPC from triggering a full navmesh reload.\nFixed: Prevent debug-only custom navmesh builds from overwriting the active navmesh or freezing the UI when cancelled, add 3D preview lines for the Pathfind test button, and properly disable custom property controls when custom settings are turned off.\nFixed: Replace the hardcoded bitmap export path in Navmesh manager with an editable path defaulting to the plugin config folder.\nFixed: Enforce valid ranges and automatic alignment for custom navmesh settings to prevent broken meshes or disconnected zones.\n\n新增: 新增界面、DTR 状态栏、命令帮助与设置的英文、简体中文和繁体中文本地化支持，支持自动跟随 Dalamud 语言。\n新增: 新增「启发式（自然）」导航模式（保留「经典（最短）」模式），提供可调的「路线差异（%）」以支持地面备选道路、开阔地平缓分流、平滑前瞻转向与飞行路径变化，并支持将路线差异应用于第三方 IPC 寻路。\n新增: 新增可选的拟人化地面移动（支持本地与第三方移动独立开关），提供提前转向、跳跃、左右摇摆、微调偏航、停顿、坐骑跳跃临时切换手动起飞，以及一键生成/重置偏好。\n新增: 新增可中断与断点续建的导航网格构建功能（顶部「中断构建」按钮、/vnav cancel 命令及 Nav.CancelBuild IPC）；中断或切区后下次自动续建，修改网格设置时自动清除旧缓存并从头重建。\n新增: 新增永久生效的自定义导航网格属性与预设（默认、稳定直达、自然分流、高随机路线），支持保留区域定制规则、过期网格快捷重建提示及 /vnav rebuildall 清缓存重建命令。\n变更: 将当前区域状态、构建进度条与重载/重建/清缓存/中断按钮整合至主窗口顶部操作栏，移除重复按钮。\n变更: 使用统一的「导航模式」与「路线差异（%）」取代原有的「随机性倍率」，并完善各项设置的说明提示。\n变更: 明确「自定义导航网格」标签页仅用于单次调试并提供与配置页的导入/保存快捷按钮，并将游戏碰撞体可视化开关移至「碰撞」调试标签页内。\n变更: 关闭 DTR 详细查询状态时保留基础网格状态（就绪 / 已中断 / 构建进度），按需追加「寻路中」或「移动中」提示。\n修复: 修复卡住检测的默认阈值与时间计算，使脱困触发更准确。\n修复: 修复 Nav.PathfindCancelAll IPC 触发全量网格重载的问题。\n修复: 修复调试用自定义建图意外覆盖运行时网格及取消时卡顿界面的问题，为测试寻路补充 3D 预览线，并在关闭自定义属性时正确禁用相关控件。\n修复: 移除「导航网格管理」页中写死的位图导出路径，改为默认指向插件配置目录的可编辑路径。\n修复: 加强自定义导航网格参数的范围校验与自动对齐，避免无效配置导致网格异常或区域断连。",
+    "DownloadCount": 0,
+    "DownloadLinkInstall": "https://github.com/LolipopJ/ffxiv_navmesh/releases/download/v2026.1218.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/LolipopJ/ffxiv_navmesh/releases/download/v2026.1218.0/update.zip",
+    "DownloadLinkTesting": "https://github.com/LolipopJ/ffxiv_navmesh/releases/download/v2026.1218.0/latest.zip"
+  }
+]
