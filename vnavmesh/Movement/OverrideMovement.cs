@@ -1,4 +1,4 @@
-﻿using Dalamud.Game.Config;
+using Dalamud.Game.Config;
 using Dalamud.Hooking;
 using Dalamud.Utility.Signatures;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
@@ -46,6 +46,7 @@ public unsafe class OverrideMovement : IDisposable
     public bool IgnoreUserInput; // if true - override even if user tries to change camera orientation, otherwise override only if user does nothing
     public Vector3 DesiredPosition;
     public bool IsFinalWaypoint;
+    public float TurnSmoothSpeedDeg = float.PositiveInfinity;
     public float Precision = 0.01f;
 
     // true if player (or some other plugin) is pressing keys
@@ -134,7 +135,7 @@ public unsafe class OverrideMovement : IDisposable
 
         var dirH = Angle.FromDirectionXZ(dist);
         var horizDistSq = dist.X * dist.X + dist.Z * dist.Z;
-        if (Service.Config.EnableTurnSmoothing && (!IsFinalWaypoint || horizDistSq >= 2.25f))
+        if (float.IsFinite(TurnSmoothSpeedDeg) && TurnSmoothSpeedDeg > 0f && (!IsFinalWaypoint || horizDistSq >= 2.25f))
         {
             if (_smoothedDirH is null)
             {
@@ -143,7 +144,7 @@ public unsafe class OverrideMovement : IDisposable
             else
             {
                 var dt = Math.Clamp(Framework.Instance()->FrameDeltaTime, 0f, 0.1f);
-                var maxDelta = Service.Config.TurnSmoothSpeedDeg.Degrees().Rad * dt;
+                var maxDelta = TurnSmoothSpeedDeg.Degrees().Rad * dt;
                 var delta = (dirH - _smoothedDirH.Value).Normalized();
                 _smoothedDirH = MathF.Abs(delta.Rad) <= maxDelta
                     ? dirH

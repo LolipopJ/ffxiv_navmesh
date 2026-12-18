@@ -1,4 +1,4 @@
-﻿using Dalamud.Bindings.ImGui;
+using Dalamud.Bindings.ImGui;
 using Navmesh.Localization;
 using Dalamud.Game.ClientState.Conditions;
 using DotRecast.Detour;
@@ -286,11 +286,11 @@ public sealed class NavmeshManager : IDisposable
 					var safeMargin = avoidRadius + 1f;
 					var endpointsOutsideAvoid = NavmeshQuery.DistanceXZ(from, ac) > safeMargin && NavmeshQuery.DistanceXZ(to, ac) > safeMargin;
 					if (endpointsOutsideAvoid)
-						forceAvoidFilter = Service.Config.EnableGroundCostNoise || Service.Config.EnableGroundWaypointOffset || Service.Config.EnableGroundCornerClearance;
+						forceAvoidFilter = Service.Config.VarietyFactor > 0f;
 					else
 						effectivePerturbation = false; // avoid perturbing when start/end is already inside or touching the avoid disc
 				}
-				var costNoiseStrength = effectivePerturbation && Service.Config.EnableGroundCostNoise ? Service.Config.GroundCostNoiseStrength : 0f;
+				var costNoiseStrength = effectivePerturbation && Service.Config.VarietyFactor > 0f ? Service.Config.VarietyFactor * 0.8f : 0f;
 				var costNoiseSeed = costNoiseStrength > 0f ? Random.Shared.Next() : 0;
 				// keep fast-path only when unperturbed and the straight line never enters the avoid disc
 				IDtQueryFilter? filter = activeAvoidCenter is { } center && (forceAvoidFilter || NavmeshQuery.SegmentEntersAvoid(from, to, center, avoidRadius))
@@ -316,7 +316,7 @@ public sealed class NavmeshManager : IDisposable
 
 	public async Task<List<Vector3>> QueryPathBasic(Vector3 from, Vector3 to, bool flying, float range = 0, CancellationToken externalCancel = default, Vector3? avoidCenter = null, float avoidRadius = 0)
 	{
-		var result = await QueryPath(from, to, flying, range, externalCancel, avoidCenter, avoidRadius, allowPerturbation: Service.Config.ApplyPerturbationToIpcPathfind);
+		var result = await QueryPath(from, to, flying, range, externalCancel, avoidCenter, avoidRadius, allowPerturbation: Service.Config.ApplyVarietyToIpcPathfind);
 		return [.. result.Select(w => w.Position)];
 	}
 

@@ -1,4 +1,4 @@
-﻿using DotRecast.Core;
+using DotRecast.Core;
 using DotRecast.Core.Numerics;
 using DotRecast.Detour;
 using Navmesh.Movement;
@@ -206,7 +206,7 @@ public class NavmeshQuery
 		var effectiveUseRaycast = useRaycast && !disableAnyAngleForNoise;
 		var effectiveTo = to;
 		var effectiveRange = range;
-		var hasGroundRandomization = Service.Config.EnableGroundCostNoise || Service.Config.EnableGroundWaypointOffset || Service.Config.EnableGroundCornerClearance;
+		var hasGroundRandomization = Service.Config.VarietyFactor > 0f;
 		if (allowPerturbation && hasGroundRandomization && range >= 1.0f && TryJitterGoalWithinTolerance(to, range, filter, avoidCenter, avoidRadius) is { } jitteredTo)
 		{
 			effectiveTo = jitteredTo;
@@ -214,9 +214,9 @@ public class NavmeshQuery
 		}
 
 		var path = PathfindMeshCore(from, effectiveTo, effectiveUseRaycast, useStringPulling, effectiveRange, cancel, filter);
-		if (allowPerturbation && path.Count >= 2 && Service.Config.EnableGroundWaypointOffset)
+		if (allowPerturbation && path.Count >= 2 && Service.Config.VarietyFactor > 0f)
 			path = TryApplyWaypointOffset(from, effectiveTo, path, effectiveUseRaycast, useStringPulling, effectiveRange, cancel, filter, avoidCenter, avoidRadius, preferredSide);
-		if (allowPerturbation && path.Count >= 3 && Service.Config.EnableGroundCornerClearance)
+		if (allowPerturbation && path.Count >= 3 && Service.Config.VarietyFactor > 0f)
 			TryApplyCornerClearance(path, cancel, avoidCenter, avoidRadius);
 		return path;
 	}
@@ -324,7 +324,7 @@ public class NavmeshQuery
 		var targetDist = minTargetDist + Random.Shared.NextSingle() * (maxTargetDist - minTargetDist);
 		var anchor = SamplePointAndTangentAlongPathXZ(basePath, prefixCount, targetDist, out var tangentXZ);
 
-		var maxRadius = Service.Config.GroundWaypointOffsetRadius;
+		var maxRadius = (1.0f + Service.Config.VarietyFactor * 2.0f);
 		var minRadius = MathF.Max(0.2f, maxRadius * 0.4f);
 
 		var anchorRef = FindNearestMeshPoly(anchor, 2f, 3f, allowUnreachable: false);
@@ -416,7 +416,7 @@ public class NavmeshQuery
 
 	private void TryApplyCornerClearance(List<Waypoint> path, CancellationToken cancel, Vector3? avoidCenter, float avoidRadius)
 	{
-		var maxClearance = Service.Config.GroundCornerClearanceMax;
+		var maxClearance = (0.35f + Service.Config.VarietyFactor * 0.45f);
 		if (maxClearance < 0.2f)
 			return;
 

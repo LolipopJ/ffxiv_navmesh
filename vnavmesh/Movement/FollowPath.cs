@@ -1,4 +1,4 @@
-﻿using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
@@ -22,7 +22,7 @@ public class FollowPath : IDisposable
 	public Vector3? OriginalDestination { get; private set; }
 	public List<Waypoint> Waypoints = [];
 	public int PathGeneration { get; private set; }
-	public bool ReplanEligible { get; private set; }
+	public Vector3? CurrentLocalGoal => _navigator.CurrentLocalGoal;
 	public bool IsInSpecialPath =>
 		(Waypoints.Count > 0 && Waypoints[0].Type is Navmesh.AreaId.ClientPath or Navmesh.AreaId.ClientPathEnd or Navmesh.AreaId.Warp)
 		|| Service.Condition.Any(ConditionFlag.Jumping61, ConditionFlag.Unknown101);
@@ -31,17 +31,12 @@ public class FollowPath : IDisposable
 	private NavmeshManager _manager;
 	private OverrideCamera _camera = new();
 	private OverrideMovement _movement = new();
+	private LocalNavProbe _probe = new();
+	private RollingHeuristicNavigator _navigator = new();
+	private NavProfile _sessionProfile = NavProfile.CreateRandom();
 	private DateTime _nextJump;
 
 	private Vector3? posPreviousFrame;
-	private Vector3? _cornerCutWaypointPos;
-	private float _cornerCutRadius;
-	private Vector3? _cornerCutLastLosCheckPos;
-	private Vector3? _lookaheadWaypointPos;
-	private Vector3? _lookaheadLastPos;
-	private Vector3? _lookaheadCachedTarget;
-	private Vector3? _lookaheadPopLastLosPos;
-
 	private double _millisecondsWithNoSignificantMovement = 0;
 
 	public event Action<Vector3, bool, float>? OnStuck;
@@ -77,6 +72,11 @@ public class FollowPath : IDisposable
 		if (player == null)
 			return;
 
+		var dt = (float)fwk.UpdateDelta.TotalSeconds;
+		var currentSpeed = posPreviousFrame.HasValue && dt > 0f
+			? Vector3.Distance(player.Position, posPreviousFrame.Value) / dt
+			: 0f;
+
 		bool hadWaypoints = Waypoints.Count > 0;
 		while (Waypoints.Count > 0)
 		{
@@ -111,86 +111,126 @@ public class FollowPath : IDisposable
 			}
 
 			var distToSeg = DistanceToLineSegment(a, b, c);
-			if (distToSeg > Tolerance)
-			{
-				if (!ShouldEarlyPopIntermediateWaypoint(player.Position, distToSeg) && !ShouldPopForLookahead(player.Position, distToSeg))
-					break;
-			}
+			var effectiveTol = Waypoints.Count == 1 && IgnoreDeltaY ? MathF.Max(Tolerance, 0.45f) : Tolerance;
+			if (distToSeg > effectiveTol)
+				break;
 
 			Waypoints.RemoveAt(0);
 		}
-
 
 		if (Waypoints.Count == 0)
 		{
 			if (hadWaypoints)
 			{
 				++PathGeneration;
-				ReplanEligible = false;
 				OriginalDestination = null;
-				ResetCornerCutCache();
+				_navigator.Reset();
 			}
 			posPreviousFrame = player.Position;
 			_movement.Enabled = _camera.Enabled = false;
+			_movement.TurnSmoothSpeedDeg = float.PositiveInfinity;
 			_camera.SpeedH = _camera.SpeedV = default;
 			_movement.DesiredPosition = player.Position;
 			UpdateSharedState(false);
+			return;
+		}
+
+		if (Service.Config.StopOnStuck && posPreviousFrame.HasValue && dt > 0f)
+		{
+			if (currentSpeed <= Service.Config.StuckTolerance)
+				_millisecondsWithNoSignificantMovement += fwk.UpdateDelta.TotalMilliseconds;
+			else
+				_millisecondsWithNoSignificantMovement = 0;
+
+			if (_millisecondsWithNoSignificantMovement >= Service.Config.StuckTimeoutMs)
+			{
+				var destinationPos = OriginalDestination ?? Waypoints[^1].Position;
+				Stop();
+				OnStuck?.Invoke(destinationPos, !IgnoreDeltaY, DestinationTolerance);
+				return;
+			}
+		}
+
+		posPreviousFrame = player.Position;
+
+		if (Service.Config.CancelMoveOnUserInput && _movement.UserInput)
+		{
+			Stop();
+			return;
+		}
+
+		var steerTarget = Waypoints[0].Position;
+		var turnSpeedDeg = float.PositiveInfinity;
+
+		if (Service.Config.NavMode == NavigationMode.Heuristic)
+		{
+			var canUseHeuristic = IgnoreDeltaY || Service.Condition[ConditionFlag.InFlight] || Service.Condition[ConditionFlag.Diving];
+			if (canUseHeuristic)
+			{
+				if (_navigator.ActiveRoute == null)
+				{
+					_navigator.AttachRoute(new MacroRoute
+					{
+						Waypoints = Waypoints,
+						IsFlying = !IgnoreDeltaY,
+						OriginalDestination = OriginalDestination ?? Waypoints[^1].Position,
+						DestinationTolerance = DestinationTolerance,
+					}, _sessionProfile);
+				}
+				var fwd = new Vector3(MathF.Sin(player.Rotation), 0f, MathF.Cos(player.Rotation));
+				var decision = _navigator.Update(player.Position, fwd, currentSpeed, dt, Tolerance, _probe);
+				if (decision.ReachedDestination)
+				{
+					Waypoints.Clear();
+					++PathGeneration;
+					OriginalDestination = null;
+					_navigator.Reset();
+					_movement.Enabled = _camera.Enabled = false;
+					_movement.TurnSmoothSpeedDeg = float.PositiveInfinity;
+					_camera.SpeedH = _camera.SpeedV = default;
+					_movement.DesiredPosition = player.Position;
+					UpdateSharedState(false);
+					return;
+				}
+				if (decision.RequestGlobalReplan)
+				{
+					var destinationPos = OriginalDestination ?? Waypoints[^1].Position;
+					Stop();
+					OnStuck?.Invoke(destinationPos, !IgnoreDeltaY, DestinationTolerance);
+					return;
+				}
+				steerTarget = decision.SteerTarget;
+				turnSpeedDeg = decision.AdaptiveTurnSpeedDeg;
+			}
 		}
 		else
 		{
-			if (Service.Config.StopOnStuck && posPreviousFrame.HasValue)
+			_navigator.Reset();
+		}
+
+		OverrideAFK.ResetTimers();
+		_movement.Enabled = MovementAllowed;
+		var nextWaypointPos = Waypoints[0].Position;
+		_movement.DesiredPosition = steerTarget;
+		_movement.TurnSmoothSpeedDeg = turnSpeedDeg;
+		_movement.IsFinalWaypoint = Waypoints.Count == 1;
+		if (nextWaypointPos.Y > player.Position.Y && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving] && !IgnoreDeltaY) //Only do this bit if on a flying path
+		{
+			// walk->fly transition (TODO: reconsider?)
+			if (Service.Condition[ConditionFlag.Mounted])
+				ExecuteJump(); // Spam jump to take off
+			else
 			{
-				var delta = (float)fwk.UpdateDelta.TotalSeconds;
-				if (delta > 0f)
-				{
-					float speed = Vector3.Distance(player.Position, posPreviousFrame.Value) / delta;
-					if (speed <= Service.Config.StuckTolerance)
-						_millisecondsWithNoSignificantMovement += fwk.UpdateDelta.TotalMilliseconds;
-					else
-						_millisecondsWithNoSignificantMovement = 0;
-
-					if (_millisecondsWithNoSignificantMovement >= Service.Config.StuckTimeoutMs)
-					{
-						var destinationPos = OriginalDestination ?? Waypoints[^1].Position;
-						Stop();
-						OnStuck?.Invoke(destinationPos, !IgnoreDeltaY, DestinationTolerance);
-						return;
-					}
-				}
-			}
-
-			posPreviousFrame = player.Position;
-
-			if (Service.Config.CancelMoveOnUserInput && _movement.UserInput)
-			{
-				Stop();
+				_movement.Enabled = false; // Don't move, since it'll just run on the spot
 				return;
 			}
-
-			OverrideAFK.ResetTimers();
-			_movement.Enabled = MovementAllowed;
-			var nextWaypointPos = Waypoints[0].Position;
-			var steerTarget = ComputeLookaheadTarget(player.Position);
-			_movement.DesiredPosition = steerTarget;
-			_movement.IsFinalWaypoint = Waypoints.Count == 1;
-			if (nextWaypointPos.Y > player.Position.Y && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving] && !IgnoreDeltaY) //Only do this bit if on a flying path
-			{
-				// walk->fly transition (TODO: reconsider?)
-				if (Service.Condition[ConditionFlag.Mounted])
-					ExecuteJump(); // Spam jump to take off
-				else
-				{
-					_movement.Enabled = false; // Don't move, since it'll just run on the spot
-					return;
-				}
-			}
-
-			_camera.Enabled = Service.Config.AlignCameraToMovement;
-			_camera.SpeedH = _camera.SpeedV = 360.Degrees();
-			var cameraDir = _movement.SmoothedDirectionH ?? Angle.FromDirectionXZ(steerTarget - player.Position);
-			_camera.DesiredAzimuth = cameraDir + 180.Degrees();
-			_camera.DesiredAltitude = Service.Config.AlignCameraHeight.Degrees();
 		}
+
+		_camera.Enabled = Service.Config.AlignCameraToMovement;
+		_camera.SpeedH = _camera.SpeedV = 360.Degrees();
+		var cameraDir = _movement.SmoothedDirectionH ?? Angle.FromDirectionXZ(steerTarget - player.Position);
+		_camera.DesiredAzimuth = cameraDir + 180.Degrees();
+		_camera.DesiredAltitude = Service.Config.AlignCameraHeight.Degrees();
 	}
 
 	private static float DistanceToLineSegment(Vector3 v, Vector3 a, Vector3 b)
@@ -233,9 +273,8 @@ public class FollowPath : IDisposable
 	public void Stop()
 	{
 		++PathGeneration;
-		ReplanEligible = false;
 		OriginalDestination = null;
-		ResetCornerCutCache();
+		_navigator.Reset();
 		UpdateSharedState(false);
 		_millisecondsWithNoSignificantMovement = 0;
 		Waypoints.Clear();
@@ -254,224 +293,38 @@ public class FollowPath : IDisposable
 		}
 	}
 
-	public void Move(List<Waypoint> waypoints, bool ignoreDeltaY, float destTolerance = 0, bool replanEligible = false, Vector3? originalDestination = null)
+	public void Move(List<Waypoint> waypoints, bool ignoreDeltaY, float destTolerance = 0, Vector3? originalDestination = null)
+	{
+		MoveRoute(new MacroRoute
+		{
+			Waypoints = waypoints,
+			IsFlying = !ignoreDeltaY,
+			OriginalDestination = originalDestination ?? (waypoints.Count > 0 ? waypoints[^1].Position : default),
+			DestinationTolerance = destTolerance,
+		});
+	}
+
+	public void MoveRoute(MacroRoute route)
 	{
 		++PathGeneration;
-		ReplanEligible = replanEligible;
-		OriginalDestination = originalDestination;
-		ResetCornerCutCache();
+		OriginalDestination = route.OriginalDestination;
 		UpdateSharedState(true);
-		Waypoints = waypoints;
-		IgnoreDeltaY = ignoreDeltaY;
-		DestinationTolerance = destTolerance;
-	}
-
-	private void ResetCornerCutCache()
-	{
-		_cornerCutWaypointPos = null;
-		_cornerCutLastLosCheckPos = null;
-		_lookaheadWaypointPos = null;
-		_lookaheadLastPos = null;
-		_lookaheadCachedTarget = null;
-		_lookaheadPopLastLosPos = null;
-	}
-
-	private bool HasSteeringLineOfSight(Vector3 from, Vector3 to)
-	{
-		var query = _manager.Query;
-		if (query == null)
-			return false;
-		return IgnoreDeltaY ? query.HasMeshLineOfSight(from, to) : query.HasVolumeLineOfSight(from, to);
-	}
-
-	private float SteeringDistance(Vector3 a, Vector3 b)
-	{
-		if (!IgnoreDeltaY)
-			return Vector3.Distance(a, b);
-		var dx = a.X - b.X;
-		var dz = a.Z - b.Z;
-		return MathF.Sqrt(dx * dx + dz * dz);
-	}
-
-	private bool CanUseLookahead()
-	{
-		if (!Service.Config.EnableLookaheadSteering || Waypoints.Count < 2)
-			return false;
-		if (Waypoints[0].Type != Navmesh.AreaId.Default || Waypoints[1].Type != Navmesh.AreaId.Default)
-			return false;
-		if (!IgnoreDeltaY && !Service.Condition[ConditionFlag.InFlight] && !Service.Condition[ConditionFlag.Diving])
-			return false;
-		return true;
-	}
-
-	private bool ShouldPopForLookahead(Vector3 playerPos, float distToSeg)
-	{
-		if (!CanUseLookahead())
-			return false;
-
-		var lookahead = Service.Config.LookaheadDistance;
-		var wp0 = Waypoints[0].Position;
-		var wp1 = Waypoints[1].Position;
-		var popRadius = MathF.Max(Tolerance, lookahead * 0.5f);
-
-		var nearCorner = distToSeg <= popRadius;
-		var mergedOntoNext = false;
-		if (!nearCorner && distToSeg <= lookahead)
-		{
-			var p = playerPos;
-			var a = wp0;
-			var b = wp1;
-			if (IgnoreDeltaY)
-			{
-				p.Y = 0;
-				a.Y = 0;
-				b.Y = 0;
-			}
-			mergedOntoNext = DistanceToLineSegment(p, a, b) <= MathF.Max(Tolerance, 0.5f) && Vector3.Dot(p - a, b - a) > 0f;
-		}
-
-		if (!nearCorner && !mergedOntoNext)
-			return false;
-
-		if (_lookaheadPopLastLosPos is { } lastPop && (playerPos - lastPop).LengthSquared() < 0.04f)
-			return false;
-
-		_lookaheadPopLastLosPos = playerPos;
-		return HasSteeringLineOfSight(playerPos, wp1);
-	}
-
-	private Vector3 ComputeLookaheadTarget(Vector3 playerPos)
-	{
-		var wp0 = Waypoints[0].Position;
-		if (!CanUseLookahead())
-			return wp0;
-
-		var lookahead = Service.Config.LookaheadDistance;
-		var d0 = SteeringDistance(playerPos, wp0);
-		if (d0 >= lookahead)
-		{
-			_lookaheadWaypointPos = wp0;
-			_lookaheadLastPos = playerPos;
-			_lookaheadCachedTarget = wp0;
-			return wp0;
-		}
-
-		if (_lookaheadWaypointPos == wp0 && _lookaheadCachedTarget is { } cached && _lookaheadLastPos is { } lastPos && (playerPos - lastPos).LengthSquared() < 0.04f)
-			return cached;
-
-		var remaining = lookahead - d0;
-		var candidate = wp0;
-		var maxSegs = Math.Min(Waypoints.Count - 1, 4);
-		for (int i = 0; i < maxSegs; ++i)
-		{
-			if (Waypoints[i + 1].Type != Navmesh.AreaId.Default)
-				break;
-			var a = Waypoints[i].Position;
-			var b = Waypoints[i + 1].Position;
-			var segLen = SteeringDistance(a, b);
-			if (segLen >= remaining && segLen > 1e-4f)
-			{
-				candidate = Vector3.Lerp(a, b, remaining / segLen);
-				break;
-			}
-			remaining -= segLen;
-			candidate = b;
-		}
-
-		var chosen = wp0;
-		if (HasSteeringLineOfSight(playerPos, candidate))
-		{
-			chosen = candidate;
-		}
+		Waypoints = route.Waypoints;
+		IgnoreDeltaY = !route.IsFlying;
+		DestinationTolerance = route.DestinationTolerance;
+		if (Service.Config.NavMode == NavigationMode.Heuristic && route.Waypoints.Count > 0)
+			_navigator.AttachRoute(route, _sessionProfile);
 		else
-		{
-			var half = Vector3.Lerp(wp0, candidate, 0.5f);
-			if (HasSteeringLineOfSight(playerPos, half))
-				chosen = half;
-		}
-
-		_lookaheadWaypointPos = wp0;
-		_lookaheadLastPos = playerPos;
-		_lookaheadCachedTarget = chosen;
-		return chosen;
-	}
-
-	private bool ShouldEarlyPopIntermediateWaypoint(Vector3 playerPos, float distToSeg)
-	{
-		if (!Service.Config.EnableIntermediateCornerCut || !IgnoreDeltaY || Waypoints.Count <= 1)
-			return false;
-		if (Waypoints[0].Type != Navmesh.AreaId.Default || Waypoints[1].Type != Navmesh.AreaId.Default)
-			return false;
-
-		var maxCut = MathF.Max(Tolerance, Service.Config.IntermediateCornerCutRadius);
-		if (maxCut <= Tolerance || distToSeg > maxCut)
-			return false;
-
-		var wpPos = Waypoints[0].Position;
-		if (_cornerCutWaypointPos != wpPos)
-		{
-			_cornerCutWaypointPos = wpPos;
-			_cornerCutRadius = Tolerance + Random.Shared.NextSingle() * (maxCut - Tolerance);
-			_cornerCutLastLosCheckPos = null;
-		}
-		if (distToSeg > _cornerCutRadius)
-			return false;
-		if (_cornerCutLastLosCheckPos is { } lastCheck && (playerPos - lastCheck).LengthSquared() < 0.04f)
-			return false;
-
-		_cornerCutLastLosCheckPos = playerPos;
-		return _manager.Query?.HasMeshLineOfSight(playerPos, Waypoints[1].Position) == true;
-	}
-
-	// Seamlessly swaps waypoints without clearing Path.IsRunning or bumping PathGeneration
-	public bool ReplaceWaypoints(List<Waypoint> waypoints, int expectedGeneration)
-	{
-		if (expectedGeneration != PathGeneration || Waypoints.Count == 0 || waypoints.Count == 0 || IsInSpecialPath)
-			return false;
-
-		var player = Service.ObjectTable.LocalPlayer;
-		if (player != null)
-		{
-			var query = _manager.Query;
-			// Drop leading waypoint(s) already behind the player from async query latency only when corridor & LOS are safe
-			while (waypoints.Count > 1 && waypoints[0].Type == Navmesh.AreaId.Default)
-			{
-				var a = waypoints[0].Position;
-				var b = waypoints[1].Position;
-				var p = player.Position;
-				if (IgnoreDeltaY)
-				{
-					a.Y = 0;
-					b.Y = 0;
-					p.Y = 0;
-				}
-				var ab = b - a;
-				var ap = p - a;
-				if (ap.LengthSquared() > 25f || Vector3.Dot(ap, ab) < 0f || DistanceToLineSegment(p, a, b) > 2.0f)
-					break;
-				if (query == null)
-					break;
-				var hasLos = IgnoreDeltaY
-					? query.HasMeshLineOfSight(player.Position, waypoints[1].Position)
-					: query.HasVolumeLineOfSight(player.Position, waypoints[1].Position);
-				if (!hasLos)
-					break;
-				waypoints.RemoveAt(0);
-			}
-		}
-
-		Waypoints = waypoints;
-		ResetCornerCutCache();
-		UpdateSharedState(true);
-		return true;
+			_navigator.Reset();
 	}
 
 	private void OnNavmeshChanged(Navmesh? navmesh, NavmeshQuery? query)
 	{
 		++PathGeneration;
-		ReplanEligible = false;
 		OriginalDestination = null;
-		ResetCornerCutCache();
+		_probe.Bind(navmesh);
+		_navigator.Reset();
+		_sessionProfile = NavProfile.CreateRandom();
 		UpdateSharedState(false);
 		Waypoints.Clear();
 	}

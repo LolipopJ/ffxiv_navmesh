@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -58,9 +58,9 @@ public class VoxelPathfind
         var dx = toPos.X - fromPos.X;
         var dz = toPos.Z - fromPos.Z;
         _totalHorizDistSq = dx * dx + dz * dz;
-        if (allowPerturbation && Service.Config.EnableFlyingAltitudeBias && _totalHorizDistSq >= 225f)
+        if (allowPerturbation && Service.Config.VarietyFactor > 0f && _totalHorizDistSq >= 225f)
         {
-            var maxBias = Service.Config.FlyingAltitudeBiasMax;
+            var maxBias = (Service.Config.VarietyFactor * 12.0f);
             var minBias = MathF.Min(1.5f, maxBias * 0.5f);
             var deltaY = minBias + (float)_rng.NextDouble() * (maxBias - minBias);
             _cruiseTargetY = MathF.Max(fromPos.Y, toPos.Y) + deltaY;
@@ -604,7 +604,7 @@ public class VoxelPathfind
     private Random _rng = new();
     private float CalculateGScore(ref Node parent, ulong destVoxel, Vector3 destPos, ref int parentIndex)
     {
-        float randomFactor = _allowPerturbation ? (float)_rng.NextDouble() * Service.Config.RandomnessMultiplier : 0f;
+        float randomFactor = _allowPerturbation ? (float)_rng.NextDouble() * Service.Config.VarietyFactor : 0f;
 
         float baseDistance;
         float parentBaseG;
