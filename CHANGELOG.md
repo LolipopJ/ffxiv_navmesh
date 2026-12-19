@@ -12,6 +12,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- Flight routes now turn in open space before passing through narrow openings instead of clipping adjacent obstacles.
 - Ground and flight routes now respect avoidance zones along every detour, including when the direct line is clear.
 - Ground routes now reject unreachable destinations and stop on reachable terrain within the requested range.
 - Flight routes no longer continue through obstacles to unreachable destinations or repeat the final waypoint.
@@ -25,7 +26,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - `movedir` and `flydir` now follow the player's facing direction.
 - Custom builds no longer replace the active mesh after a zone change or reload.
 - Manual reload and rebuild work with automatic loading disabled.
-- SimpleMove requests now return false while navigation is loading or after cancellation, consistent with Nav.IsReady.
+- `SimpleMove` requests now return `false` while navigation is loading or after cancellation, consistent with `Nav.IsReady`.
 - The four coordinate commands show usage unless given exactly three finite numbers.
 - Pausing movement prevents automatic takeoff and keeps the route from timing out as stuck.
 

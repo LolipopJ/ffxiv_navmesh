@@ -16,6 +16,8 @@ public class VoxelPathfind
         public int ParentIndex; // index in the node list of the node we entered from
         public int OpenHeapIndex; // -1 if in closed list, otherwise index in open list
         public Vector3 Position;
+        public ulong TurnVoxel; // voxel containing the open-side turn point, or InvalidVoxel if direct
+        public Vector3 TurnPosition;
     }
 
     private VoxelMap _volume;
@@ -255,7 +257,7 @@ public class VoxelPathfind
         _goalVoxel = toVoxel;
         _goalPos = toPos;
 
-        _nodes.Add(new() { HScore = HeuristicDistance(fromVoxel, fromPos), Voxel = fromVoxel, ParentIndex = 0, OpenHeapIndex = -1, Position = fromPos }); // start's parent is self
+        _nodes.Add(new() { HScore = HeuristicDistance(fromVoxel, fromPos), Voxel = fromVoxel, ParentIndex = 0, OpenHeapIndex = -1, Position = fromPos, TurnVoxel = VoxelMap.InvalidVoxel }); // start's parent is self
         _nodeLookup[fromVoxel] = 0;
         AddToOpen(0);
         //Service.Log.Debug($"volume pathfind: {fromPos} ({fromVoxel:X}) to {toPos} ({toVoxel:X})");
@@ -314,18 +316,14 @@ public class VoxelPathfind
                 var nextIndex = prevNode.ParentIndex;
                 ref var nextNode = ref nodeSpan[nextIndex];
                 //Service.Log.Debug($"volume pathfind: backpath next {nextNode.Voxel:X} (#{nextIndex})");
-                if (returnIntermediatePoints)
+                if (prevNode.TurnVoxel != VoxelMap.InvalidVoxel)
                 {
-                    var delta = nextNode.Position - prevNode.Position;
-                    foreach (var v in VoxelSearch.EnumerateVoxelsInLine(_volume, prevNode.Voxel, nextNode.Voxel, prevNode.Position, nextNode.Position))
-                    {
-                        //Service.Log.Debug($"volume pathfind: intermediate {v}");
-                        res.Add((v.voxel, prevNode.Position + v.t * delta));
-                    }
+                    AddBackSegment(res, prevNode.Voxel, prevNode.Position, prevNode.TurnVoxel, prevNode.TurnPosition, returnIntermediatePoints, keepEnd: true);
+                    AddBackSegment(res, prevNode.TurnVoxel, prevNode.TurnPosition, nextNode.Voxel, nextNode.Position, returnIntermediatePoints, keepEnd: false);
                 }
                 else
                 {
-                    res.Add((nextNode.Voxel, nextNode.Position));
+                    AddBackSegment(res, prevNode.Voxel, prevNode.Position, nextNode.Voxel, nextNode.Position, returnIntermediatePoints, keepEnd: false);
                 }
                 nodeIndex = nextIndex;
             }
@@ -335,6 +333,24 @@ public class VoxelPathfind
                 res.Add((_goalVoxel, _goalPos));
         }
         return res;
+    }
+
+    private void AddBackSegment(List<(ulong voxel, Vector3 p)> res, ulong fromVoxel, Vector3 fromPos, ulong toVoxel, Vector3 toPos, bool returnIntermediatePoints, bool keepEnd)
+    {
+        if (!returnIntermediatePoints)
+        {
+            res.Add((toVoxel, toPos));
+            return;
+        }
+
+        if (fromVoxel != toVoxel)
+        {
+            var delta = toPos - fromPos;
+            foreach (var v in VoxelSearch.EnumerateVoxelsInLine(_volume, fromVoxel, toVoxel, fromPos, toPos))
+                res.Add((v.voxel, fromPos + v.t * delta));
+        }
+        if ((keepEnd || fromVoxel == toVoxel) && (res.Count == 0 || res[^1].p != toPos))
+            res.Add((toVoxel, toPos));
     }
 
     private IEnumerable<ulong> EnumerateNeighbours(ulong voxel, int dx, int dy, int dz)
@@ -516,44 +532,46 @@ public class VoxelPathfind
 
     private void VisitNeighbour(int parentIndex, ulong nodeVoxel)
     {
-        var nodeSpan = NodeSpan;
-        ref var parentNode = ref nodeSpan[parentIndex];
-        // A diagonal into a finer neighbour can cross a solid sibling.
-        var enterPos = nodeVoxel == _goalVoxel && VoxelSearch.LineOfSight(_volume, parentNode.Voxel, nodeVoxel, parentNode.Position, _goalPos)
-            ? _goalPos : VoxelSearch.FindClosestVoxelPoint(_volume, nodeVoxel, parentNode.Position);
-        if (nodeVoxel == _goalVoxel && enterPos != _goalPos && !VoxelSearch.LineOfSight(_volume, parentNode.Voxel, nodeVoxel, parentNode.Position, enterPos))
-            return;
-
-        if (_avoid.Crosses(parentNode.Position, enterPos) || (nodeVoxel == _goalVoxel && _avoid.Crosses(enterPos, _goalPos)))
-            return;
-
         var nodeIndex = _nodeLookup.GetValueOrDefault(nodeVoxel, -1);
-        if (nodeIndex < 0)
-        {
-            // first time we're visiting this node, calculate heuristic
-            nodeIndex = _nodes.Count;
-            _nodes.Add(new() { GScore = float.MaxValue, HScore = float.MaxValue, Voxel = nodeVoxel, ParentIndex = parentIndex, OpenHeapIndex = -1 });
-            _nodeLookup[nodeVoxel] = nodeIndex;
-        }
-        else if (!_allowReopen && _nodes[nodeIndex].OpenHeapIndex < 0)
+        if (nodeIndex >= 0 && !_allowReopen && _nodes[nodeIndex].OpenHeapIndex < 0)
         {
             // in closed list already - TODO: is it possible to visit again with lower cost?..
             return;
         }
 
-        nodeSpan = NodeSpan;
-        parentNode = ref nodeSpan[parentIndex];
-        var nodeG = CalculateGScore(ref parentNode, nodeVoxel, enterPos, ref parentIndex);
+        var nodeSpan = NodeSpan;
+        ref var parentNode = ref nodeSpan[parentIndex];
+        var directGoal = nodeVoxel == _goalVoxel
+            && !_avoid.Crosses(parentNode.Position, _goalPos)
+            && VoxelSearch.LineOfSight(_volume, parentNode.Voxel, nodeVoxel, parentNode.Position, _goalPos);
+        var enterPos = directGoal ? _goalPos : VoxelSearch.FindClosestVoxelPoint(_volume, nodeVoxel, parentNode.Position);
+        if (nodeVoxel == _goalVoxel && enterPos != _goalPos && _avoid.Crosses(enterPos, _goalPos))
+            return;
+
+        if (!TryResolveTransition(nodeSpan, parentIndex, nodeVoxel, enterPos, directGoal, out var incomingParent, out var turnVoxel, out var turnPos, out var nodeG))
+            return;
+
+        if (nodeIndex < 0)
+        {
+            // first time we're visiting this node, calculate heuristic
+            nodeIndex = _nodes.Count;
+            _nodes.Add(new() { GScore = float.MaxValue, HScore = float.MaxValue, Voxel = nodeVoxel, ParentIndex = incomingParent, OpenHeapIndex = -1, TurnVoxel = VoxelMap.InvalidVoxel });
+            _nodeLookup[nodeVoxel] = nodeIndex;
+            nodeSpan = NodeSpan;
+        }
+
         ref var curNode = ref nodeSpan[nodeIndex];
         if (nodeG + 0.00001f < curNode.GScore)
         {
             // new path is better
             curNode.GScore = nodeG;
             curNode.HScore = HeuristicDistance(nodeVoxel, enterPos);
-            curNode.ParentIndex = parentIndex;
+            curNode.ParentIndex = incomingParent;
             curNode.Position = enterPos;
+            curNode.TurnVoxel = turnVoxel;
+            curNode.TurnPosition = turnPos;
             AddToOpen(nodeIndex);
-            //Service.Log.Debug($"volume pathfind: adding {nodeVoxel:X} (#{nodeIndex}), parent={parentIndex}, g={nodeG:f3}, h={_nodes[nodeIndex].HScore:f3}");
+            //Service.Log.Debug($"volume pathfind: adding {nodeVoxel:X} (#{nodeIndex}), parent={incomingParent}, g={nodeG:f3}, h={_nodes[nodeIndex].HScore:f3}");
 
             if (curNode.HScore < _nodes[_bestNodeIndex].HScore)
                 _bestNodeIndex = nodeIndex;
@@ -561,50 +579,81 @@ public class VoxelPathfind
     }
 
     private Random _rng = new();
-    private float CalculateGScore(ref Node parent, ulong destVoxel, Vector3 destPos, ref int parentIndex)
+
+    private bool TryResolveTransition(Span<Node> nodeSpan, int parentIndex, ulong destVoxel, Vector3 destPos, bool directFromParent, out int incomingParent, out ulong turnVoxel, out Vector3 turnPos, out float gScore)
     {
+        incomingParent = parentIndex;
+        turnVoxel = VoxelMap.InvalidVoxel;
+        turnPos = default;
+        gScore = 0;
+
+        ref var parent = ref nodeSpan[parentIndex];
+        var grandParentIndex = parent.ParentIndex;
+        var hasGrandParent = _useRaycast && grandParentIndex != parentIndex;
+        var applyAltitudeBias = _hasCruiseAltitudeBias && destVoxel != _goalVoxel && _totalHorizDistSq > 1e-4f;
         float randomFactor = _allowPerturbation ? (float)_rng.NextDouble() * Service.Config.VarietyFactor : 0f;
 
-        float baseDistance;
-        float parentBaseG;
-        Vector3 fromPos;
-
-        if (_useRaycast)
+        if (hasGrandParent)
         {
-            // check LoS from grandparent
-            int grandParentIndex = parent.ParentIndex;
-            ref var grandParentNode = ref NodeSpan[grandParentIndex];
-            // TODO: invert LoS check to match path reconstruction step?
-            var distanceSquared = (grandParentNode.Position - destPos).LengthSquared();
-            if (distanceSquared <= _raycastLimitSq
-                && VoxelSearch.LineOfSight(_volume, grandParentNode.Voxel, destVoxel, grandParentNode.Position, destPos)
-                && !_avoid.Crosses(grandParentNode.Position, destPos))
+            ref var grandParent = ref nodeSpan[grandParentIndex];
+            var distSq = (grandParent.Position - destPos).LengthSquared();
+            if (distSq <= _raycastLimitSq
+                && !_avoid.Crosses(grandParent.Position, destPos)
+                && VoxelSearch.LineOfSight(_volume, grandParent.Voxel, destVoxel, grandParent.Position, destPos))
             {
-                parentIndex = grandParentIndex;
-                baseDistance = MathF.Sqrt(distanceSquared);
-                parentBaseG = grandParentNode.GScore;
-                fromPos = grandParentNode.Position;
-            }
-            else
-            {
-                baseDistance = (parent.Position - destPos).Length();
-                parentBaseG = parent.GScore;
-                fromPos = parent.Position;
+                incomingParent = grandParentIndex;
+                gScore = grandParent.GScore + SegmentCost(grandParent.Position, destPos, MathF.Sqrt(distSq), applyAltitudeBias) + randomFactor;
+                return true;
             }
         }
-        else
+
+        if (!_avoid.Crosses(parent.Position, destPos)
+            && (directFromParent || VoxelSearch.LineOfSight(_volume, parent.Voxel, destVoxel, parent.Position, destPos)))
         {
-            baseDistance = (parent.Position - destPos).Length();
-            parentBaseG = parent.GScore;
-            fromPos = parent.Position;
+            gScore = parent.GScore + SegmentCost(parent.Position, destPos, (parent.Position - destPos).Length(), applyAltitudeBias) + randomFactor;
+            return true;
         }
 
-        float verticalDifference = MathF.Abs(fromPos.Y - destPos.Y);
-        float verticalPenalty = 0.2f * verticalDifference;
+        // Entering a finer neighbour at an angle can clip a solid sibling; turn inside the open parent voxel first, then cross straight through the opening.
+        var pivot = VoxelSearch.FindClosestVoxelPoint(_volume, parent.Voxel, destPos);
+        if (pivot == parent.Position
+            || _avoid.Crosses(pivot, destPos)
+            || !VoxelSearch.LineOfSight(_volume, parent.Voxel, destVoxel, pivot, destPos))
+            return false;
+
+        var entryCost = SegmentCost(pivot, destPos, (pivot - destPos).Length(), applyAltitudeBias);
+        if (hasGrandParent)
+        {
+            ref var grandParent = ref nodeSpan[grandParentIndex];
+            var distSq = (grandParent.Position - pivot).LengthSquared();
+            if (distSq <= _raycastLimitSq
+                && !_avoid.Crosses(grandParent.Position, pivot)
+                && VoxelSearch.LineOfSight(_volume, grandParent.Voxel, parent.Voxel, grandParent.Position, pivot))
+            {
+                incomingParent = grandParentIndex;
+                turnVoxel = parent.Voxel;
+                turnPos = pivot;
+                gScore = grandParent.GScore + SegmentCost(grandParent.Position, pivot, MathF.Sqrt(distSq), applyAltitudeBias) + entryCost + randomFactor;
+                return true;
+            }
+        }
+
+        if (_avoid.Crosses(parent.Position, pivot))
+            return false;
+
+        turnVoxel = parent.Voxel;
+        turnPos = pivot;
+        gScore = parent.GScore + SegmentCost(parent.Position, pivot, (parent.Position - pivot).Length(), applyAltitudeBias) + entryCost + randomFactor;
+        return true;
+    }
+
+    private float SegmentCost(Vector3 fromPos, Vector3 toPos, float baseDistance, bool applyAltitudeBias)
+    {
+        float verticalPenalty = 0.2f * MathF.Abs(fromPos.Y - toPos.Y);
         float altitudePenalty = 0f;
-        if (_hasCruiseAltitudeBias && destVoxel != _goalVoxel && _totalHorizDistSq > 1e-4f)
+        if (applyAltitudeBias)
         {
-            var mid = (fromPos + destPos) * 0.5f;
+            var mid = (fromPos + toPos) * 0.5f;
             var dx = _goalPos.X - _startPos.X;
             var dz = _goalPos.Z - _startPos.Z;
             var t = Math.Clamp(((mid.X - _startPos.X) * dx + (mid.Z - _startPos.Z) * dz) / _totalHorizDistSq, 0f, 1f);
@@ -613,8 +662,7 @@ public class VoxelPathfind
             var desiredY = lineY + (_cruiseTargetY - lineY) * bell;
             altitudePenalty = MathF.Min(MathF.Abs(mid.Y - desiredY), _altitudePenaltyMaxDiff) * 0.025f * baseDistance;
         }
-
-        return parentBaseG + baseDistance + randomFactor + verticalPenalty + altitudePenalty;
+        return baseDistance + verticalPenalty + altitudePenalty;
     }
 
     private float HeuristicDistance(ulong nodeVoxel, Vector3 v) => nodeVoxel != _goalVoxel ? (v - _goalPos).Length() * 0.999f : 0;

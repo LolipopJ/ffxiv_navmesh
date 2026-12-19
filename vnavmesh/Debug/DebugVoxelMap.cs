@@ -67,7 +67,16 @@ public class DebugVoxelMap : IDisposable
                     {
                         VisualizeVoxel(n.Voxel);
                         ref var parent = ref ns[n.ParentIndex];
-                        _dd.DrawWorldLine(parent.Position, n.Position, 0xff00ffff);
+                        if (n.TurnVoxel != VoxelMap.InvalidVoxel)
+                        {
+                            _dd.DrawWorldLine(parent.Position, n.TurnPosition, 0xff00ffff);
+                            _dd.DrawWorldLine(n.TurnPosition, n.Position, 0xff00ffff);
+                            _dd.DrawWorldPointFilled(n.TurnPosition, 2, 0xff00ff00);
+                        }
+                        else
+                        {
+                            _dd.DrawWorldLine(parent.Position, n.Position, 0xff00ffff);
+                        }
                         _dd.DrawWorldPointFilled(parent.Position, 2, 0xff00ffff);
                         _dd.DrawWorldPointFilled(n.Position, 2, 0xff0000ff);
                     }
