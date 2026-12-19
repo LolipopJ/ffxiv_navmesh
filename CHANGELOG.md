@@ -6,6 +6,10 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- Navigation data will rebuild the first time you enter each area after updating.
+
 ### Fixed
 
 - Normal builds release intermediate tile data earlier. Custom debug builds still keep it for inspection.
