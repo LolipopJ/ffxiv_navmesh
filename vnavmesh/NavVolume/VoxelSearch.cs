@@ -21,8 +21,9 @@ public static class VoxelSearch
 
     public static Vector3 FindClosestVoxelPoint(VoxelMap volume, ulong index, Vector3 p, float eps = 0.1f)
     {
-        var (min, max) = volume.VoxelBounds(index, eps);
-        return Vector3.Clamp(p, min, max);
+        var (min, max) = volume.VoxelBounds(index, 0);
+        var margin = Vector3.Min(new Vector3(eps), (max - min) * 0.25f);
+        return Vector3.Clamp(p, min + margin, max - margin);
     }
 
     public static ulong FindNearestEmptyVoxel(VoxelMap volume, Vector3 center, Vector3 halfExtent)

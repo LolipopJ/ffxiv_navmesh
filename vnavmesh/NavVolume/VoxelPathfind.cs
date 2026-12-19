@@ -49,17 +49,26 @@ public class VoxelPathfind
     public List<(ulong voxel, Vector3 p)> FindPath(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool useRaycast, bool returnIntermediatePoints, CancellationToken cancel, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false)
     {
         cancel.ThrowIfCancellationRequested();
-        if (fromVoxel == VoxelMap.InvalidVoxel || toVoxel == VoxelMap.InvalidVoxel || VoxelAt(toPos) != toVoxel)
+        if (fromVoxel == VoxelMap.InvalidVoxel || toVoxel == VoxelMap.InvalidVoxel || !_volume.IsEmpty(fromVoxel) || !_volume.IsEmpty(toVoxel))
             return [];
         _avoid = new(fromPos, avoidCenter, avoidRadius);
-        if (_avoid.Crosses(toPos, toPos))
-            return [];
         if (VoxelAt(fromPos) != fromVoxel)
         {
             var projected = VoxelSearch.FindClosestVoxelPoint(_volume, fromVoxel, fromPos);
             if (_avoid.Crosses(fromPos, projected))
                 return [];
             fromPos = projected;
+        }
+        if (VoxelAt(toPos) != toVoxel)
+        {
+            var projected = VoxelSearch.FindClosestVoxelPoint(_volume, toVoxel, toPos);
+            if (_avoid.Crosses(projected, toPos))
+                return [];
+            toPos = projected;
+        }
+        else if (_avoid.Crosses(toPos, toPos))
+        {
+            return [];
         }
 
         _useRaycast = useRaycast;
