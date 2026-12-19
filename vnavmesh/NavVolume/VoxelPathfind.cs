@@ -20,7 +20,10 @@ public class VoxelPathfind
         public Vector3 TurnPosition;
     }
 
-    private VoxelMap _volume;
+    private const float HeuristicWeight = 1.25f;
+    private const float MaxShortcutDistance = 64;
+
+    private readonly VoxelMap _volume;
     private List<Node> _nodes = new(); // grow only (TODO: consider chunked vector)
     private Dictionary<ulong, int> _nodeLookup = new(); // voxel -> node index
     private List<int> _openList = new(); // heap containing node indices
@@ -28,18 +31,16 @@ public class VoxelPathfind
     private ulong _goalVoxel;
     private Vector3 _goalPos;
     private bool _useRaycast;
+    private float _nextGoalProbe;
     private bool _allowReopen = false; // this is extremely expensive and doesn't seem to actually improve the result
-    private float _raycastLimitSq = float.MaxValue;
     private AvoidanceCircle _avoid;
-    private bool _allowPerturbation;
-    private bool _hasCruiseAltitudeBias;
-    private float _cruiseTargetY;
-    private float _altitudePenaltyMaxDiff;
-    private Vector3 _startPos;
-    private float _totalHorizDistSq;
+    private readonly Random _rng = new();
 
     public VoxelMap Volume => _volume;
     public Span<Node> NodeSpan => CollectionsMarshal.AsSpan(_nodes);
+    internal int ExpandedNodes { get; private set; }
+    internal int Raycasts { get; private set; }
+    internal bool HitSearchLimit { get; private set; }
 
     public VoxelPathfind(VoxelMap volume)
     {
@@ -49,6 +50,8 @@ public class VoxelPathfind
     public List<(ulong voxel, Vector3 p)> FindPath(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool useRaycast, bool returnIntermediatePoints, CancellationToken cancel, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false)
     {
         cancel.ThrowIfCancellationRequested();
+        ExpandedNodes = Raycasts = 0;
+        HitSearchLimit = false;
         if (fromVoxel == VoxelMap.InvalidVoxel || toVoxel == VoxelMap.InvalidVoxel || !_volume.IsEmpty(fromVoxel) || !_volume.IsEmpty(toVoxel))
             return [];
         _avoid = new(fromPos, avoidCenter, avoidRadius);
@@ -72,37 +75,161 @@ public class VoxelPathfind
         }
 
         _useRaycast = useRaycast;
-        _allowPerturbation = allowPerturbation;
-        var dx = toPos.X - fromPos.X;
-        var dz = toPos.Z - fromPos.Z;
-        _totalHorizDistSq = dx * dx + dz * dz;
-        if (allowPerturbation && Service.Config.VarietyFactor > 0f && _totalHorizDistSq >= 225f)
-        {
-            var maxBias = (Service.Config.VarietyFactor * 12.0f);
-            var minBias = MathF.Min(1.5f, maxBias * 0.5f);
-            var deltaY = minBias + (float)_rng.NextDouble() * (maxBias - minBias);
-            _cruiseTargetY = MathF.Max(fromPos.Y, toPos.Y) + deltaY;
-            _altitudePenaltyMaxDiff = MathF.Max(15f, maxBias);
-            _startPos = fromPos;
-            _hasCruiseAltitudeBias = true;
-        }
-        else
-        {
-            _hasCruiseAltitudeBias = false;
-        }
+        var around = _avoid.Crosses(fromPos, toPos)
+            ? TryFindPathAroundAvoid(fromVoxel, toVoxel, fromPos, toPos, returnIntermediatePoints, cancel)
+            : null;
+        var path = around ?? FindLeg(fromVoxel, toVoxel, fromPos, toPos, returnIntermediatePoints, cancel);
+        cancel.ThrowIfCancellationRequested();
+        var variety = allowPerturbation && !returnIntermediatePoints ? Service.Config.VarietyFactor : 0;
+        if (variety > 0 && path.Count > 1)
+            VaryFlight(path, variety);
+        return path;
+    }
 
-        if (_avoid.Crosses(fromPos, toPos) && TryFindPathAroundAvoid(fromVoxel, toVoxel, fromPos, toPos, returnIntermediatePoints, cancel) is { } around)
-            return around;
+    // Bend one long segment without moving endpoints, mandatory turns or avoidance tangents.
+    private void VaryFlight(List<(ulong voxel, Vector3 p)> path, float factor)
+    {
+        int longest = 0;
+        float lengthSq = 0;
+        for (int i = 1; i < path.Count; ++i)
+        {
+            var d = Vector3.DistanceSquared(path[i - 1].p, path[i].p);
+            if (d > lengthSq)
+            {
+                longest = i;
+                lengthSq = d;
+            }
+        }
+        if (lengthSq < 1)
+            return;
 
-        return FindLeg(fromVoxel, toVoxel, fromPos, toPos, returnIntermediatePoints, cancel);
+        var a = path[longest - 1].p;
+        var b = path[longest].p;
+        var side = new Vector3(a.Z - b.Z, 0, b.X - a.X);
+        side = side == Vector3.Zero ? Vector3.UnitX : Vector3.Normalize(side);
+        var mid = Vector3.Lerp(a, b, 0.4f + 0.2f * _rng.NextSingle());
+        var distance = MathF.Min(12, MathF.Sqrt(lengthSq) * 0.06f) * factor;
+        var lateral = distance * (2 * _rng.NextSingle() - 1);
+        var lift = distance * (0.25f + 0.75f * _rng.NextSingle());
+        for (int i = 0; i < 5; ++i)
+        {
+            var p = mid + lateral * side + lift * Vector3.UnitY;
+            if (CanFlyStraight(a, p) && CanFlyStraight(p, b))
+            {
+                path.Insert(longest, (VoxelAt(p), p));
+                return;
+            }
+            lateral *= -0.5f;
+            lift *= 0.5f;
+        }
     }
 
     private List<(ulong voxel, Vector3 p)> FindLeg(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool returnIntermediatePoints, CancellationToken cancel)
     {
-        Start(fromVoxel, toVoxel, fromPos, toPos);
+        // Starting higher avoids expanding the dense layer of voxels along an uphill slope.
+        var shortcuts = _useRaycast && !returnIntermediatePoints;
+        var reverse = shortcuts && fromPos.Y < toPos.Y && !_avoid.Active;
+        if (reverse)
+            Start(toVoxel, fromVoxel, toPos, fromPos);
+        else
+            Start(fromVoxel, toVoxel, fromPos, toPos);
+        // Climbing cannot clear a horizontal exclusion circle.
+        if (shortcuts && fromVoxel != toVoxel && !_avoid.Crosses(fromPos, toPos))
+        {
+            if (HasLineOfSight(fromVoxel, toVoxel, fromPos, toPos))
+                return [(fromVoxel, fromPos), (toVoxel, toPos)];
+            if (TryCruise(fromVoxel, toVoxel, fromPos, toPos, cancel) is { } cruise)
+                return cruise;
+        }
+
         Execute(cancel);
         var path = BuildPathToVisitedNode(_bestNodeIndex, returnIntermediatePoints);
+        if (reverse)
+            path.Reverse();
+        if (shortcuts && path.Count > 1 && !Straighten(path, cancel))
+            return [];
         return _avoid.Active && PathViolatesAvoid(path) ? [] : path;
+    }
+
+    // Remove local search bends and verify retained segments in the actual direction of flight.
+    private bool Straighten(List<(ulong voxel, Vector3 p)> path, CancellationToken cancel)
+    {
+        int last = 0;
+        for (int i = 1; i < path.Count; ++i)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (i + 1 < path.Count && CanFlyStraight(path[last].p, path[i + 1].p))
+                continue;
+            if (!CanFlyStraight(path[last].p, path[i].p))
+                return false;
+            path[++last] = path[i];
+        }
+        path.RemoveRange(last + 1, path.Count - last - 1);
+        return true;
+    }
+
+    private bool HasLineOfSight(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, List<(ulong voxel, Vector3 p)>? crossings = null)
+    {
+        ++Raycasts;
+        return VoxelSearch.LineOfSight(_volume, fromVoxel, toVoxel, fromPos, toPos, crossings);
+    }
+
+    private bool CanFlyStraight(Vector3 from, Vector3 to)
+    {
+        var a = VoxelAt(from);
+        var b = VoxelAt(to);
+        return a != VoxelMap.InvalidVoxel && b != VoxelMap.InvalidVoxel && !_avoid.Crosses(from, to)
+            && HasLineOfSight(a, b, from, to);
+    }
+
+    private List<(ulong voxel, Vector3 p)>? TryCruise(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, CancellationToken cancel)
+    {
+        ReadOnlySpan<float> rises = [0, 8, 16, 32, 64, 128];
+        foreach (var rise in rises)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var height = MathF.Max(fromPos.Y, toPos.Y) + rise;
+            var entry = fromPos with { Y = height };
+            var exit = toPos with { Y = height };
+            if (!CanFlyStraight(fromPos, entry) || !CanFlyStraight(exit, toPos))
+                break; // Higher flights would cross the same vertical obstruction.
+            if (!CanFlyStraight(entry, exit))
+                continue;
+
+            // Replace vertical legs with the longest clear diagonals along the cruise segment.
+            for (int i = 7; i > 0; --i)
+            {
+                var p = Vector3.Lerp(entry, exit, i / 8f);
+                if (CanFlyStraight(fromPos, p) && CanFlyStraight(p, exit))
+                {
+                    entry = p;
+                    break;
+                }
+            }
+            for (int i = 0; i < 8; ++i)
+            {
+                var p = Vector3.Lerp(entry, exit, i / 8f);
+                if (CanFlyStraight(entry, p) && CanFlyStraight(p, toPos))
+                {
+                    exit = p;
+                    break;
+                }
+            }
+
+            // Prefer searching around a nearby obstacle to a disproportionately high climb.
+            var length = Vector3.Distance(fromPos, entry) + Vector3.Distance(entry, exit) + Vector3.Distance(exit, toPos);
+            if (length > Vector3.Distance(fromPos, toPos) * 1.15f)
+                continue;
+
+            List<(ulong voxel, Vector3 p)> path = [(fromVoxel, fromPos)];
+            if (entry != fromPos)
+                path.Add((VoxelAt(entry), entry));
+            if (exit != entry && exit != toPos)
+                path.Add((VoxelAt(exit), exit));
+            path.Add((toVoxel, toPos));
+            return path;
+        }
+        return null;
     }
 
     private List<(ulong voxel, Vector3 p)>? TryFindPathAroundAvoid(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool returnIntermediatePoints, CancellationToken cancel)
@@ -121,21 +248,11 @@ public class VoxelPathfind
             if (nextVoxel == VoxelMap.InvalidVoxel)
                 return null;
 
-            // prefer LoS along the geometric corridor, otherwise pathfind and make sure it still clears
-            List<(ulong voxel, Vector3 p)> leg;
-            if (!_avoid.Crosses(curPos, nextPos) && VoxelSearch.LineOfSight(_volume, curVoxel, nextVoxel, curPos, nextPos))
-            {
-                leg = [(nextVoxel, nextPos)];
-            }
-            else
-            {
-                leg = FindLeg(curVoxel, nextVoxel, curPos, nextPos, returnIntermediatePoints, cancel);
-                if (leg.Count == 0)
-                    return null;
-                leg.RemoveAt(0); // already have curPos in merged
-            }
-
-            merged.AddRange(leg);
+            var leg = FindLeg(curVoxel, nextVoxel, curPos, nextPos, returnIntermediatePoints, cancel);
+            if (leg.Count == 0)
+                return null;
+            for (int j = 1; j < leg.Count; ++j)
+                merged.Add(leg[j]);
             curPos = nextPos;
             curVoxel = nextVoxel;
         }
@@ -257,6 +374,7 @@ public class VoxelPathfind
         _nodeLookup.Clear();
         _openList.Clear();
         _bestNodeIndex = 0;
+        _nextGoalProbe = float.MaxValue;
         if (fromVoxel == VoxelMap.InvalidVoxel || toVoxel == VoxelMap.InvalidVoxel)
         {
             Service.Log.Error($"Bad input cells: {fromVoxel:X} -> {toVoxel:X}");
@@ -281,9 +399,10 @@ public class VoxelPathfind
             if ((i & 0x3ff) == 0)
                 cancel.ThrowIfCancellationRequested();
         }
+        HitSearchLimit = _openList.Count > 0 && _nodes[_bestNodeIndex].Voxel != _goalVoxel;
     }
 
-    // returns whether search is to be terminated; on success, first node of the open list would contain found goal
+    // Returns true while further expansion is needed.
     public bool ExecuteStep()
     {
         var nodeSpan = NodeSpan;
@@ -291,22 +410,37 @@ public class VoxelPathfind
             return false;
 
         var curNodeIndex = PopMinOpen();
+        ++ExpandedNodes;
         ref var curNode = ref nodeSpan[curNodeIndex];
         //Service.Log.Debug($"volume pathfind: considering {curNode.Voxel:X} (#{curNodeIndex}), g={curNode.GScore:f3}, h={curNode.HScore:f3}");
 
         var curVoxel = curNode.Voxel;
-        foreach (var dest in EnumerateNeighbours(curVoxel, 0, -1, 0))
-            VisitNeighbour(curNodeIndex, dest);
-        foreach (var dest in EnumerateNeighbours(curVoxel, 0, +1, 0))
-            VisitNeighbour(curNodeIndex, dest);
-        foreach (var dest in EnumerateNeighbours(curVoxel, -1, 0, 0))
-            VisitNeighbour(curNodeIndex, dest);
-        foreach (var dest in EnumerateNeighbours(curVoxel, +1, 0, 0))
-            VisitNeighbour(curNodeIndex, dest);
-        foreach (var dest in EnumerateNeighbours(curVoxel, 0, 0, -1))
-            VisitNeighbour(curNodeIndex, dest);
-        foreach (var dest in EnumerateNeighbours(curVoxel, 0, 0, +1))
-            VisitNeighbour(curNodeIndex, dest);
+        // Long rays to the goal are worthwhile only after making new progress.
+        if (_useRaycast && curNodeIndex != 0 && curNode.HScore < _nextGoalProbe)
+        {
+            _nextGoalProbe = curNode.HScore - 16 * HeuristicWeight;
+            VisitNeighbour(curNodeIndex, _goalVoxel, requireDirect: true);
+            if (_nodes[_bestNodeIndex].Voxel == _goalVoxel)
+                return false;
+        }
+        Span<(int x, int y, int z)> cells = stackalloc (int, int, int)[_volume.Levels.Length];
+        var remaining = curVoxel;
+        int depth = 0;
+        while (depth < cells.Length)
+        {
+            var index = VoxelMap.DecodeIndex(ref remaining);
+            if (index == VoxelMap.IndexLevelMask)
+                break;
+            cells[depth] = _volume.Levels[depth].IndexToVoxel(index);
+            ++depth;
+        }
+        cells = cells[..depth];
+        VisitNeighbours(curNodeIndex, curVoxel, cells, 0, -1, 0);
+        VisitNeighbours(curNodeIndex, curVoxel, cells, 0, +1, 0);
+        VisitNeighbours(curNodeIndex, curVoxel, cells, -1, 0, 0);
+        VisitNeighbours(curNodeIndex, curVoxel, cells, +1, 0, 0);
+        VisitNeighbours(curNodeIndex, curVoxel, cells, 0, 0, -1);
+        VisitNeighbours(curNodeIndex, curVoxel, cells, 0, 0, +1);
         return true;
     }
 
@@ -324,16 +458,20 @@ public class VoxelPathfind
                 ref var prevNode = ref nodeSpan[nodeIndex];
                 var nextIndex = prevNode.ParentIndex;
                 ref var nextNode = ref nodeSpan[nextIndex];
+                // Avoidance legs share an exact endpoint, even when returning voxel crossings.
+                var atStart = nextNode.ParentIndex == nextIndex;
                 //Service.Log.Debug($"volume pathfind: backpath next {nextNode.Voxel:X} (#{nextIndex})");
+                var voxel = prevNode.Voxel;
+                var position = prevNode.Position;
                 if (prevNode.TurnVoxel != VoxelMap.InvalidVoxel)
                 {
-                    AddBackSegment(res, prevNode.Voxel, prevNode.Position, prevNode.TurnVoxel, prevNode.TurnPosition, returnIntermediatePoints, keepEnd: true);
-                    AddBackSegment(res, prevNode.TurnVoxel, prevNode.TurnPosition, nextNode.Voxel, nextNode.Position, returnIntermediatePoints, keepEnd: false);
+                    if (!AddBackSegment(res, voxel, position, prevNode.TurnVoxel, prevNode.TurnPosition, returnIntermediatePoints, keepEnd: true))
+                        return [];
+                    voxel = prevNode.TurnVoxel;
+                    position = prevNode.TurnPosition;
                 }
-                else
-                {
-                    AddBackSegment(res, prevNode.Voxel, prevNode.Position, nextNode.Voxel, nextNode.Position, returnIntermediatePoints, keepEnd: false);
-                }
+                if (!AddBackSegment(res, voxel, position, nextNode.Voxel, nextNode.Position, returnIntermediatePoints, keepEnd: atStart))
+                    return [];
                 nodeIndex = nextIndex;
             }
             res.Reverse();
@@ -344,202 +482,66 @@ public class VoxelPathfind
         return res;
     }
 
-    private void AddBackSegment(List<(ulong voxel, Vector3 p)> res, ulong fromVoxel, Vector3 fromPos, ulong toVoxel, Vector3 toPos, bool returnIntermediatePoints, bool keepEnd)
+    private bool AddBackSegment(List<(ulong voxel, Vector3 p)> res, ulong fromVoxel, Vector3 fromPos, ulong toVoxel, Vector3 toPos, bool returnIntermediatePoints, bool keepEnd)
     {
-        if (!returnIntermediatePoints)
-        {
+        if (returnIntermediatePoints && !HasLineOfSight(fromVoxel, toVoxel, fromPos, toPos, res))
+            return false;
+        if ((!returnIntermediatePoints || keepEnd || fromVoxel == toVoxel) && res[^1].p != toPos)
             res.Add((toVoxel, toPos));
+        return true;
+    }
+
+    private void VisitNeighbours(int parentIndex, ulong voxel, ReadOnlySpan<(int x, int y, int z)> cells, int dx, int dy, int dz)
+    {
+        // Cross the face at the finest level that still contains the neighbour.
+        for (int level = cells.Length - 1; level >= 0; --level)
+        {
+            var ld = _volume.Levels[level];
+            var (x, y, z) = cells[level];
+            var next = (x + dx, y + dy, z + dz);
+            if (ld.InBounds(next))
+            {
+                voxel = VoxelMap.EncodeSubIndex(voxel, ld.VoxelToIndex(next), level);
+                VisitFace(parentIndex, voxel, level + 1, cells, dx, dy, dz);
+                return;
+            }
+            voxel = VoxelMap.EncodeSubIndex(voxel, VoxelMap.IndexLevelMask, level);
+        }
+    }
+
+    private void VisitFace(int parentIndex, ulong voxel, int level, ReadOnlySpan<(int x, int y, int z)> cells, int dx, int dy, int dz)
+    {
+        if (_volume.IsEmpty(voxel))
+        {
+            VisitNeighbour(parentIndex, voxel);
+            return;
+        }
+        if (level == _volume.Levels.Length)
+            return;
+
+        // Match the source coordinates until the destination subdivides more finely.
+        var ld = _volume.Levels[level];
+        if (level < cells.Length)
+        {
+            var (x, y, z) = cells[level];
+            int nx = dx == 0 ? x : dx > 0 ? 0 : ld.NumCellsX - 1;
+            int ny = dy == 0 ? y : dy > 0 ? 0 : ld.NumCellsY - 1;
+            int nz = dz == 0 ? z : dz > 0 ? 0 : ld.NumCellsZ - 1;
+            var next = VoxelMap.EncodeSubIndex(voxel, ld.VoxelToIndex(nx, ny, nz), level);
+            VisitFace(parentIndex, next, level + 1, cells, dx, dy, dz);
             return;
         }
 
-        if (fromVoxel != toVoxel)
-        {
-            var delta = toPos - fromPos;
-            foreach (var v in VoxelSearch.EnumerateVoxelsInLine(_volume, fromVoxel, toVoxel, fromPos, toPos))
-                res.Add((v.voxel, fromPos + v.t * delta));
-        }
-        if ((keepEnd || fromVoxel == toVoxel) && (res.Count == 0 || res[^1].p != toPos))
-            res.Add((toVoxel, toPos));
+        for (int z = dz < 0 ? ld.NumCellsZ - 1 : 0; z < (dz > 0 ? 1 : ld.NumCellsZ); ++z)
+            for (int x = dx < 0 ? ld.NumCellsX - 1 : 0; x < (dx > 0 ? 1 : ld.NumCellsX); ++x)
+                for (int y = dy < 0 ? ld.NumCellsY - 1 : 0; y < (dy > 0 ? 1 : ld.NumCellsY); ++y)
+                {
+                    var next = VoxelMap.EncodeSubIndex(voxel, ld.VoxelToIndex(x, y, z), level);
+                    VisitFace(parentIndex, next, level + 1, cells, dx, dy, dz);
+                }
     }
 
-    private IEnumerable<ulong> EnumerateNeighbours(ulong voxel, int dx, int dy, int dz)
-    {
-        var l0Desc = _volume.Levels[0];
-        var l1Desc = _volume.Levels[1];
-        var l2Desc = _volume.Levels[2];
-        var l0Index = VoxelMap.DecodeIndex(ref voxel); // should always be valid
-        var l1Index = VoxelMap.DecodeIndex(ref voxel);
-        var l2Index = VoxelMap.DecodeIndex(ref voxel);
-        var l0Coords = l0Desc.IndexToVoxel(l0Index);
-        var l1Coords = l1Desc.IndexToVoxel(l1Index); // not valid if l1 is invalid
-        var l2Coords = l2Desc.IndexToVoxel(l2Index); // not valid if l2 is invalid
-
-        if (l2Index != VoxelMap.IndexLevelMask)
-        {
-            // starting from L2 node
-            var l2Neighbour = (l2Coords.x + dx, l2Coords.y + dy, l2Coords.z + dz);
-            if (l2Desc.InBounds(l2Neighbour))
-            {
-                // L2->L2 in same L1 tile
-                var neighbourVoxel = VoxelMap.EncodeIndex(l2Desc.VoxelToIndex(l2Neighbour));
-                neighbourVoxel = VoxelMap.EncodeIndex(l1Index, neighbourVoxel);
-                neighbourVoxel = VoxelMap.EncodeIndex(l0Index, neighbourVoxel);
-                //Service.Log.Debug($"L2->L2 within L1: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{neighbourVoxel:X}");
-                if (_volume.IsEmpty(neighbourVoxel))
-                {
-                    yield return neighbourVoxel;
-                }
-                // else: L2 is occupied, so we can't go there
-                yield break;
-            }
-        }
-
-        if (l1Index != VoxelMap.IndexLevelMask)
-        {
-            // starting from L1 node -or- L2 node at the boundary
-            var l1Neighbour = (l1Coords.x + dx, l1Coords.y + dy, l1Coords.z + dz);
-            if (l1Desc.InBounds(l1Neighbour))
-            {
-                // L1/L2->L1 in same L0 tile
-                var neighbourVoxel = VoxelMap.EncodeIndex(l1Desc.VoxelToIndex(l1Neighbour));
-                neighbourVoxel = VoxelMap.EncodeIndex(l0Index, neighbourVoxel);
-                //Service.Log.Debug($"L1/L2->L1 within L0: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{neighbourVoxel:X}");
-                if (_volume.IsEmpty(neighbourVoxel))
-                {
-                    // destination L1 is fully empty
-                    yield return neighbourVoxel;
-                }
-                else if (l2Index != VoxelMap.IndexLevelMask)
-                {
-                    // L2->L2 across L1 border (but in same L0)
-                    int l2X = dx == 0 ? l2Coords.x : dx > 0 ? 0 : l2Desc.NumCellsX - 1;
-                    int l2Y = dy == 0 ? l2Coords.y : dy > 0 ? 0 : l2Desc.NumCellsY - 1;
-                    int l2Z = dz == 0 ? l2Coords.z : dz > 0 ? 0 : l2Desc.NumCellsZ - 1;
-                    var l2NeighbourVoxel = VoxelMap.EncodeSubIndex(neighbourVoxel, l2Desc.VoxelToIndex(l2X, l2Y, l2Z), 2);
-                    //Service.Log.Debug($"- L2->L1 within L0: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{l2NeighbourVoxel:X}");
-                    if (_volume.IsEmpty(l2NeighbourVoxel))
-                    {
-                        yield return l2NeighbourVoxel;
-                    }
-                }
-                else
-                {
-                    // L1->L2 is same L0, enumerate all empty border voxels
-                    foreach (var v in EnumerateBorder(neighbourVoxel, 2, dx, dy, dz))
-                    {
-                        //Service.Log.Debug($"- L1->L2 within L0: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{v:X}");
-                        if (_volume.IsEmpty(v))
-                        {
-                            yield return v;
-                        }
-                    }
-                }
-                yield break;
-            }
-        }
-
-        //if (l0Index != VoxelMap.IndexLevelMask) - this is always true
-        {
-            // starting from L0 node -or- L1/L2 node at the boundary
-            var l0Neighbour = (l0Coords.x + dx, l0Coords.y + dy, l0Coords.z + dz);
-            if (l0Desc.InBounds(l0Neighbour))
-            {
-                var neighbourVoxel = VoxelMap.EncodeIndex(l0Desc.VoxelToIndex(l0Neighbour));
-                //Service.Log.Debug($"L0/L1/L2->L0: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{neighbourVoxel:X}");
-                if (_volume.IsEmpty(neighbourVoxel))
-                {
-                    // destination L0 is fully empty
-                    yield return neighbourVoxel;
-                }
-                else if (l1Index != VoxelMap.IndexLevelMask)
-                {
-                    // L1/L2 across L0 border
-                    int l1X = dx == 0 ? l1Coords.x : dx > 0 ? 0 : l1Desc.NumCellsX - 1;
-                    int l1Y = dy == 0 ? l1Coords.y : dy > 0 ? 0 : l1Desc.NumCellsY - 1;
-                    int l1Z = dz == 0 ? l1Coords.z : dz > 0 ? 0 : l1Desc.NumCellsZ - 1;
-                    var l1NeighbourVoxel = VoxelMap.EncodeSubIndex(neighbourVoxel, l1Desc.VoxelToIndex(l1X, l1Y, l1Z), 1);
-                    //Service.Log.Debug($"- L1/L2->L1: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{l1NeighbourVoxel:X}");
-                    if (_volume.IsEmpty(l1NeighbourVoxel))
-                    {
-                        // L1/L2 -> L1
-                        yield return l1NeighbourVoxel;
-                    }
-                    else if (l2Index != VoxelMap.IndexLevelMask)
-                    {
-                        // L2->L2 across L0 border
-                        int l2X = dx == 0 ? l2Coords.x : dx > 0 ? 0 : l2Desc.NumCellsX - 1;
-                        int l2Y = dy == 0 ? l2Coords.y : dy > 0 ? 0 : l2Desc.NumCellsY - 1;
-                        int l2Z = dz == 0 ? l2Coords.z : dz > 0 ? 0 : l2Desc.NumCellsZ - 1;
-                        var l2NeighbourVoxel = VoxelMap.EncodeSubIndex(l1NeighbourVoxel, l2Desc.VoxelToIndex(l2X, l2Y, l2Z), 2);
-                        //Service.Log.Debug($"- L2->L2: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{l2NeighbourVoxel:X}");
-                        if (_volume.IsEmpty(l2NeighbourVoxel))
-                        {
-                            yield return l2NeighbourVoxel;
-                        }
-                    }
-                    else
-                    {
-                        // L1->L2 across L0 border
-                        foreach (var v in EnumerateBorder(l1NeighbourVoxel, 2, dx, dy, dz))
-                        {
-                            //Service.Log.Debug($"- L1->L2: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{v:X}");
-                            if (_volume.IsEmpty(v))
-                            {
-                                yield return v;
-                            }
-                        }
-                    }
-                }
-                else
-                {
-                    // L0->L1/L2
-                    foreach (var v1 in EnumerateBorder(neighbourVoxel, 1, dx, dy, dz))
-                    {
-                        //Service.Log.Debug($"- L0->L1: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{v1:X}");
-                        if (_volume.IsEmpty(v1))
-                        {
-                            // L0->L1
-                            yield return v1;
-                        }
-                        else
-                        {
-                            foreach (var v2 in EnumerateBorder(v1, 2, dx, dy, dz))
-                            {
-                                //Service.Log.Debug($"-- L0->L2: {voxel:X4}{l2Index:X4}{l1Index:X4}{l0Index:X4}->{v2:X}");
-                                if (_volume.IsEmpty(v2))
-                                {
-                                    // L0->L2
-                                    yield return v2;
-                                }
-                            }
-                        }
-                    }
-                }
-                yield break;
-            }
-        }
-    }
-
-    private IEnumerable<ulong> EnumerateBorder(ulong voxel, int level, int dx, int dy, int dz)
-    {
-        var ld = _volume.Levels[level];
-        var (xmin, xmax) = dx == 0 ? (0, ld.NumCellsX - 1) : dx > 0 ? (0, 0) : (ld.NumCellsX - 1, ld.NumCellsX - 1);
-        var (ymin, ymax) = dy == 0 ? (0, ld.NumCellsY - 1) : dy > 0 ? (0, 0) : (ld.NumCellsY - 1, ld.NumCellsY - 1);
-        var (zmin, zmax) = dz == 0 ? (0, ld.NumCellsZ - 1) : dz > 0 ? (0, 0) : (ld.NumCellsZ - 1, ld.NumCellsZ - 1);
-        //Service.Log.Debug($"enum border: {voxel:X} @ {level} + ({dx}, {dy}, {dz}): {xmin}-{xmax}, {ymin}-{ymax}, {zmin}-{zmax}");
-        for (int z = zmin; z <= zmax; ++z)
-        {
-            for (int x = xmin; x <= xmax; ++x)
-            {
-                for (int y = ymin; y <= ymax; ++y)
-                {
-                    yield return VoxelMap.EncodeSubIndex(voxel, ld.VoxelToIndex(x, y, z), level);
-                }
-            }
-        }
-    }
-
-    private void VisitNeighbour(int parentIndex, ulong nodeVoxel)
+    private void VisitNeighbour(int parentIndex, ulong nodeVoxel, bool requireDirect = false)
     {
         var nodeIndex = _nodeLookup.GetValueOrDefault(nodeVoxel, -1);
         if (nodeIndex >= 0 && !_allowReopen && _nodes[nodeIndex].OpenHeapIndex < 0)
@@ -552,7 +554,9 @@ public class VoxelPathfind
         ref var parentNode = ref nodeSpan[parentIndex];
         var directGoal = nodeVoxel == _goalVoxel
             && !_avoid.Crosses(parentNode.Position, _goalPos)
-            && VoxelSearch.LineOfSight(_volume, parentNode.Voxel, nodeVoxel, parentNode.Position, _goalPos);
+            && HasLineOfSight(parentNode.Voxel, nodeVoxel, parentNode.Position, _goalPos);
+        if (requireDirect && !directGoal)
+            return;
         var enterPos = directGoal ? _goalPos : VoxelSearch.FindClosestVoxelPoint(_volume, nodeVoxel, parentNode.Position);
         if (nodeVoxel == _goalVoxel && enterPos != _goalPos && _avoid.Crosses(enterPos, _goalPos))
             return;
@@ -587,7 +591,6 @@ public class VoxelPathfind
         }
     }
 
-    private Random _rng = new();
 
     private bool TryResolveTransition(Span<Node> nodeSpan, int parentIndex, ulong destVoxel, Vector3 destPos, bool directFromParent, out int incomingParent, out ulong turnVoxel, out Vector3 turnPos, out float gScore)
     {
@@ -599,27 +602,24 @@ public class VoxelPathfind
         ref var parent = ref nodeSpan[parentIndex];
         var grandParentIndex = parent.ParentIndex;
         var hasGrandParent = _useRaycast && grandParentIndex != parentIndex;
-        var applyAltitudeBias = _hasCruiseAltitudeBias && destVoxel != _goalVoxel && _totalHorizDistSq > 1e-4f;
-        float randomFactor = _allowPerturbation ? (float)_rng.NextDouble() * Service.Config.VarietyFactor : 0f;
 
         if (hasGrandParent)
         {
             ref var grandParent = ref nodeSpan[grandParentIndex];
-            var distSq = (grandParent.Position - destPos).LengthSquared();
-            if (distSq <= _raycastLimitSq
+            if (Vector3.DistanceSquared(grandParent.Position, destPos) <= MaxShortcutDistance * MaxShortcutDistance
                 && !_avoid.Crosses(grandParent.Position, destPos)
-                && VoxelSearch.LineOfSight(_volume, grandParent.Voxel, destVoxel, grandParent.Position, destPos))
+                && HasLineOfSight(grandParent.Voxel, destVoxel, grandParent.Position, destPos))
             {
                 incomingParent = grandParentIndex;
-                gScore = grandParent.GScore + SegmentCost(grandParent.Position, destPos, MathF.Sqrt(distSq), applyAltitudeBias) + randomFactor;
+                gScore = grandParent.GScore + SegmentCost(grandParent.Position, destPos);
                 return true;
             }
         }
 
         if (!_avoid.Crosses(parent.Position, destPos)
-            && (directFromParent || VoxelSearch.LineOfSight(_volume, parent.Voxel, destVoxel, parent.Position, destPos)))
+            && (directFromParent || HasLineOfSight(parent.Voxel, destVoxel, parent.Position, destPos)))
         {
-            gScore = parent.GScore + SegmentCost(parent.Position, destPos, (parent.Position - destPos).Length(), applyAltitudeBias) + randomFactor;
+            gScore = parent.GScore + SegmentCost(parent.Position, destPos);
             return true;
         }
 
@@ -627,22 +627,21 @@ public class VoxelPathfind
         var pivot = VoxelSearch.FindClosestVoxelPoint(_volume, parent.Voxel, destPos);
         if (pivot == parent.Position
             || _avoid.Crosses(pivot, destPos)
-            || !VoxelSearch.LineOfSight(_volume, parent.Voxel, destVoxel, pivot, destPos))
+            || !HasLineOfSight(parent.Voxel, destVoxel, pivot, destPos))
             return false;
 
-        var entryCost = SegmentCost(pivot, destPos, (pivot - destPos).Length(), applyAltitudeBias);
+        var entryCost = SegmentCost(pivot, destPos);
         if (hasGrandParent)
         {
             ref var grandParent = ref nodeSpan[grandParentIndex];
-            var distSq = (grandParent.Position - pivot).LengthSquared();
-            if (distSq <= _raycastLimitSq
+            if (Vector3.DistanceSquared(grandParent.Position, pivot) <= MaxShortcutDistance * MaxShortcutDistance
                 && !_avoid.Crosses(grandParent.Position, pivot)
-                && VoxelSearch.LineOfSight(_volume, grandParent.Voxel, parent.Voxel, grandParent.Position, pivot))
+                && HasLineOfSight(grandParent.Voxel, parent.Voxel, grandParent.Position, pivot))
             {
                 incomingParent = grandParentIndex;
                 turnVoxel = parent.Voxel;
                 turnPos = pivot;
-                gScore = grandParent.GScore + SegmentCost(grandParent.Position, pivot, MathF.Sqrt(distSq), applyAltitudeBias) + entryCost + randomFactor;
+                gScore = grandParent.GScore + SegmentCost(grandParent.Position, pivot) + entryCost;
                 return true;
             }
         }
@@ -652,29 +651,15 @@ public class VoxelPathfind
 
         turnVoxel = parent.Voxel;
         turnPos = pivot;
-        gScore = parent.GScore + SegmentCost(parent.Position, pivot, (parent.Position - pivot).Length(), applyAltitudeBias) + entryCost + randomFactor;
+        gScore = parent.GScore + SegmentCost(parent.Position, pivot) + entryCost;
         return true;
     }
 
-    private float SegmentCost(Vector3 fromPos, Vector3 toPos, float baseDistance, bool applyAltitudeBias)
-    {
-        float verticalPenalty = 0.2f * MathF.Abs(fromPos.Y - toPos.Y);
-        float altitudePenalty = 0f;
-        if (applyAltitudeBias)
-        {
-            var mid = (fromPos + toPos) * 0.5f;
-            var dx = _goalPos.X - _startPos.X;
-            var dz = _goalPos.Z - _startPos.Z;
-            var t = Math.Clamp(((mid.X - _startPos.X) * dx + (mid.Z - _startPos.Z) * dz) / _totalHorizDistSq, 0f, 1f);
-            var bell = 4f * t * (1f - t);
-            var lineY = _startPos.Y + (_goalPos.Y - _startPos.Y) * t;
-            var desiredY = lineY + (_cruiseTargetY - lineY) * bell;
-            altitudePenalty = MathF.Min(MathF.Abs(mid.Y - desiredY), _altitudePenaltyMaxDiff) * 0.025f * baseDistance;
-        }
-        return baseDistance + verticalPenalty + altitudePenalty;
-    }
+    private static float SegmentCost(Vector3 fromPos, Vector3 toPos)
+        => Vector3.Distance(fromPos, toPos) + 0.2f * MathF.Abs(fromPos.Y - toPos.Y);
 
-    private float HeuristicDistance(ulong nodeVoxel, Vector3 v) => nodeVoxel != _goalVoxel ? (v - _goalPos).Length() * 0.999f : 0;
+    // Weighted A* favors progress toward the goal over exploring a wide band of similar-cost detours.
+    private float HeuristicDistance(ulong nodeVoxel, Vector3 v) => nodeVoxel != _goalVoxel ? Vector3.Distance(v, _goalPos) * HeuristicWeight : 0;
 
     private void AddToOpen(int nodeIndex)
     {

@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
 
 namespace Navmesh.NavVolume;
@@ -58,8 +57,8 @@ public static class VoxelSearch
         return res;
     }
 
-    // enumerate entered voxels along line; starting voxel is not returned, ending voxel is
-    public static IEnumerable<(ulong voxel, float t, bool empty)> EnumerateVoxelsInLine(VoxelMap volume, ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos)
+    // The caller supplies empty endpoints. Only detailed paths need the individual face crossings.
+    public static bool LineOfSight(VoxelMap volume, ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, List<(ulong voxel, Vector3 p)>? crossings = null)
     {
         var origFrom = fromVoxel;
         var ab = toPos - fromPos;
@@ -89,13 +88,16 @@ public static class VoxelSearch
             var (nextVoxel, nextEmpty) = volume.FindLeafVoxel(proj);
             if (nextVoxel == fromVoxel)
                 throw new PathfindLoopException(origFrom, toVoxel, fromPos, toPos);
-            // At a coarse-to-fine corner, two successive faces can share a crossing time.
-            previous = Math.Max(previous, t);
-            yield return (nextVoxel, previous, nextEmpty);
+            if (!nextEmpty)
+                return false;
+            if (crossings != null)
+            {
+                // At a coarse-to-fine corner, successive faces can share a crossing time.
+                previous = Math.Max(previous, t);
+                crossings.Add((nextVoxel, fromPos + previous * ab));
+            }
             fromVoxel = nextVoxel;
         }
+        return true;
     }
-
-    public static bool LineOfSight(VoxelMap volume, ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos)
-        => EnumerateVoxelsInLine(volume, fromVoxel, toVoxel, fromPos, toPos).All(v => v.empty);
 }

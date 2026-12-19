@@ -566,15 +566,16 @@ public class NavmeshQuery
 		}
 
 		var timer = Timer.Create();
-		var voxelPath = VolumeQuery.FindPath(startVoxel, endVoxel, from, to, useRaycast, false, cancel, avoidCenter, avoidRadius, allowPerturbation: allowPerturbation); // TODO: do we need intermediate points for string-pulling algo?
+		var voxelPath = VolumeQuery.FindPath(startVoxel, endVoxel, from, to, useRaycast, false, cancel, avoidCenter, avoidRadius, allowPerturbation: allowPerturbation);
+		var stats = $"{timer.Value().TotalMilliseconds:f2} ms, {VolumeQuery.ExpandedNodes} nodes expanded, {VolumeQuery.Raycasts} raycasts";
 		if (voxelPath.Count == 0)
 		{
-			Service.Log.Error($"Failed to find a path from {from} ({startVoxel:X}) to {to} ({endVoxel:X}): failed to find path on volume");
+			var reason = VolumeQuery.HitSearchLimit ? "search budget exhausted" : "no clear flight route";
+			Service.Log.Error($"Failed to find a path from {from} ({startVoxel:X}) to {to} ({endVoxel:X}): {reason} ({stats})");
 			return [];
 		}
-		Service.Log.Debug($"Pathfind took {timer.Value().TotalSeconds:f3}s: {string.Join(", ", voxelPath.Select(r => $"{r.p} {r.voxel:X}"))}");
+		Service.Log.Debug($"Pathfind took {stats}: {string.Join(", ", voxelPath.Select(r => $"{r.p} {r.voxel:X}"))}");
 
-		// TODO: string-pulling support
 		return voxelPath.Select(r => new Waypoint(r.p)).ToList();
 	}
 

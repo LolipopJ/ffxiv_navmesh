@@ -81,8 +81,11 @@ public class VoxelMap
 
         public (int x, int y, int z) WorldToVoxel(Vector3 v)
         {
-            var frac = ((v - BoundsMin) * LevelDesc.InvCellSize).Floor();
-            return ((int)frac.X, (int)frac.Y, (int)frac.Z);
+            // Rounding across a parent face can put the point outside the selected child tile.
+            var scale = LevelDesc.InvCellSize;
+            return ((int)Math.Floor(((double)v.X - BoundsMin.X) * scale.X),
+                    (int)Math.Floor(((double)v.Y - BoundsMin.Y) * scale.Y),
+                    (int)Math.Floor(((double)v.Z - BoundsMin.Z) * scale.Z));
         }
         public Vector3 VoxelToWorld(int x, int y, int z) => BoundsMin + new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * LevelDesc.CellSize;
         public Vector3 VoxelToWorld((int x, int y, int z) v) => VoxelToWorld(v.x, v.y, v.z);
