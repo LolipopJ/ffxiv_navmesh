@@ -62,7 +62,7 @@ public static class VoxelSearch
     {
         var origFrom = fromVoxel;
         var ab = toPos - fromPos;
-        var eps = 0.1f / ab.Length();
+        var eps = Vector3.Min(new Vector3(0.1f), volume.Levels[^1].CellSize * 0.25f);
         while (fromVoxel != toVoxel)
         {
             var (vmin, vmax) = volume.VoxelBounds(fromVoxel, 0);
@@ -72,10 +72,18 @@ public static class VoxelSearch
             var ty = ab.Y == 0 ? float.MaxValue : ((ab.Y > 0 ? vmax.Y : vmin.Y) - fromPos.Y) / ab.Y;
             var tz = ab.Z == 0 ? float.MaxValue : ((ab.Z > 0 ? vmax.Z : vmin.Z) - fromPos.Z) / ab.Z;
             var t = Math.Min(Math.Min(tx, ty), Math.Min(tz, 1));
-            // Service.Log.Debug($"{fromVoxel:X} -> {toVoxel:X}: t={tx:f3}x{ty:f3}x{tz:f3}={t:f3}");
-            var tAdj = Math.Min(t + eps, 1);
-            var proj = fromPos + tAdj * ab;
-            var (nextVoxel, nextEmpty) = volume.FindLeafVoxel(proj.Floor());
+            var proj = t == 1 ? toPos : fromPos + t * ab;
+            // Only nudge across the faces we hit, so a short crossing near a corner isn't skipped.
+            if (t < 1)
+            {
+                if (tx == t)
+                    proj.X = ab.X > 0 ? vmax.X + eps.X : vmin.X - eps.X;
+                if (ty == t)
+                    proj.Y = ab.Y > 0 ? vmax.Y + eps.Y : vmin.Y - eps.Y;
+                if (tz == t)
+                    proj.Z = ab.Z > 0 ? vmax.Z + eps.Z : vmin.Z - eps.Z;
+            }
+            var (nextVoxel, nextEmpty) = volume.FindLeafVoxel(proj);
             if (nextVoxel == fromVoxel)
                 throw new PathfindLoopException(origFrom, toVoxel, fromPos, toPos);
             yield return (nextVoxel, t, nextEmpty);
