@@ -63,6 +63,7 @@ public static class VoxelSearch
         var origFrom = fromVoxel;
         var ab = toPos - fromPos;
         var eps = Vector3.Min(new Vector3(0.1f), volume.Levels[^1].CellSize * 0.25f);
+        var previous = 0f;
         while (fromVoxel != toVoxel)
         {
             var (vmin, vmax) = volume.VoxelBounds(fromVoxel, 0);
@@ -73,9 +74,10 @@ public static class VoxelSearch
             var tz = ab.Z == 0 ? float.MaxValue : ((ab.Z > 0 ? vmax.Z : vmin.Z) - fromPos.Z) / ab.Z;
             var t = Math.Min(Math.Min(tx, ty), Math.Min(tz, 1));
             var proj = t == 1 ? toPos : fromPos + t * ab;
-            // Only nudge across the faces we hit, so a short crossing near a corner isn't skipped.
+            // Keep rounding on the other axes from crossing back over a previous face.
             if (t < 1)
             {
+                proj = Vector3.Clamp(proj, vmin + eps, vmax - eps);
                 if (tx == t)
                     proj.X = ab.X > 0 ? vmax.X + eps.X : vmin.X - eps.X;
                 if (ty == t)
@@ -86,7 +88,9 @@ public static class VoxelSearch
             var (nextVoxel, nextEmpty) = volume.FindLeafVoxel(proj);
             if (nextVoxel == fromVoxel)
                 throw new PathfindLoopException(origFrom, toVoxel, fromPos, toPos);
-            yield return (nextVoxel, t, nextEmpty);
+            // At a coarse-to-fine corner, two successive faces can share a crossing time.
+            previous = Math.Max(previous, t);
+            yield return (nextVoxel, previous, nextEmpty);
             fromVoxel = nextVoxel;
         }
     }

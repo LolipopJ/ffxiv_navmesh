@@ -28,10 +28,7 @@ public class VoxelPathfind
     private bool _useRaycast;
     private bool _allowReopen = false; // this is extremely expensive and doesn't seem to actually improve the result
     private float _raycastLimitSq = float.MaxValue;
-    private Vector3 _avoidCenter;
-    private float _avoidRadius;
-    private float _avoidRadiusSq;
-    private float _minAvoidDistSq; // don't go closer to center than this (start dist if inside, else full radius)
+    private AvoidanceCircle _avoid;
     private bool _allowPerturbation;
     private bool _hasCruiseAltitudeBias;
     private float _cruiseTargetY;
@@ -52,15 +49,19 @@ public class VoxelPathfind
         cancel.ThrowIfCancellationRequested();
         if (fromVoxel == VoxelMap.InvalidVoxel || toVoxel == VoxelMap.InvalidVoxel || VoxelAt(toPos) != toVoxel)
             return [];
+        _avoid = new(fromPos, avoidCenter, avoidRadius);
+        if (_avoid.Crosses(toPos, toPos))
+            return [];
         if (VoxelAt(fromPos) != fromVoxel)
-            fromPos = VoxelSearch.FindClosestVoxelPoint(_volume, fromVoxel, fromPos);
+        {
+            var projected = VoxelSearch.FindClosestVoxelPoint(_volume, fromVoxel, fromPos);
+            if (_avoid.Crosses(fromPos, projected))
+                return [];
+            fromPos = projected;
+        }
 
         _useRaycast = useRaycast;
         _allowPerturbation = allowPerturbation;
-        _avoidCenter = avoidCenter ?? default;
-        _avoidRadius = avoidRadius > 0 && avoidCenter.HasValue ? avoidRadius : 0;
-        _avoidRadiusSq = _avoidRadius * _avoidRadius;
-        _minAvoidDistSq = _avoidRadius > 0 ? MathF.Min(_avoidRadiusSq, FlatDistSq(fromPos)) : 0;
         var dx = toPos.X - fromPos.X;
         var dz = toPos.Z - fromPos.Z;
         _totalHorizDistSq = dx * dx + dz * dz;
@@ -79,44 +80,21 @@ public class VoxelPathfind
             _hasCruiseAltitudeBias = false;
         }
 
-        if (_avoidRadius > 0)
-        {
-            // Identical to a normal pathfind when the straight line never enters the disc
-            if (!SegmentViolatesAvoid(fromPos, toPos))
-                return FindPathUnavoided(fromVoxel, toVoxel, fromPos, toPos, useRaycast, returnIntermediatePoints, cancel);
+        if (_avoid.Crosses(fromPos, toPos) && TryFindPathAroundAvoid(fromVoxel, toVoxel, fromPos, toPos, returnIntermediatePoints, cancel) is { } around)
+            return around;
 
-            // Hard guarantee without searching around the whole cylinder: corridor of short normal pathfinds
-            if (TryFindPathAroundAvoid(fromVoxel, toVoxel, fromPos, toPos, useRaycast, returnIntermediatePoints, cancel) is { Count: > 0 } around)
-                return around;
-        }
+        return FindLeg(fromVoxel, toVoxel, fromPos, toPos, returnIntermediatePoints, cancel);
+    }
 
-        // fallback to A* when there's terrain blocks
+    private List<(ulong voxel, Vector3 p)> FindLeg(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool returnIntermediatePoints, CancellationToken cancel)
+    {
         Start(fromVoxel, toVoxel, fromPos, toPos);
         Execute(cancel);
-        return BuildPathToVisitedNode(_bestNodeIndex, returnIntermediatePoints);
+        var path = BuildPathToVisitedNode(_bestNodeIndex, returnIntermediatePoints);
+        return _avoid.Active && PathViolatesAvoid(path) ? [] : path;
     }
 
-    private List<(ulong voxel, Vector3 p)> FindPathUnavoided(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool useRaycast, bool returnIntermediatePoints, CancellationToken cancel)
-    {
-        var savedRadius = _avoidRadius;
-        var savedMin = _minAvoidDistSq;
-        _avoidRadius = 0;
-        _minAvoidDistSq = 0;
-        _useRaycast = useRaycast;
-        try
-        {
-            Start(fromVoxel, toVoxel, fromPos, toPos);
-            Execute(cancel);
-            return BuildPathToVisitedNode(_bestNodeIndex, returnIntermediatePoints);
-        }
-        finally
-        {
-            _avoidRadius = savedRadius;
-            _minAvoidDistSq = savedMin;
-        }
-    }
-
-    private List<(ulong voxel, Vector3 p)>? TryFindPathAroundAvoid(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool useRaycast, bool returnIntermediatePoints, CancellationToken cancel)
+    private List<(ulong voxel, Vector3 p)>? TryFindPathAroundAvoid(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool returnIntermediatePoints, CancellationToken cancel)
     {
         if (BuildAroundAvoidWaypoints(fromPos, toPos) is not { Count: > 1 } corners)
             return null;
@@ -134,14 +112,14 @@ public class VoxelPathfind
 
             // prefer LoS along the geometric corridor, otherwise pathfind and make sure it still clears
             List<(ulong voxel, Vector3 p)> leg;
-            if (!SegmentViolatesAvoid(curPos, nextPos) && VoxelSearch.LineOfSight(_volume, curVoxel, nextVoxel, curPos, nextPos))
+            if (!_avoid.Crosses(curPos, nextPos) && VoxelSearch.LineOfSight(_volume, curVoxel, nextVoxel, curPos, nextPos))
             {
                 leg = [(nextVoxel, nextPos)];
             }
             else
             {
-                leg = FindPathUnavoided(curVoxel, nextVoxel, curPos, nextPos, useRaycast, returnIntermediatePoints, cancel);
-                if (leg.Count == 0 || PathViolatesAvoid(leg))
+                leg = FindLeg(curVoxel, nextVoxel, curPos, nextPos, returnIntermediatePoints, cancel);
+                if (leg.Count == 0)
                     return null;
                 leg.RemoveAt(0); // already have curPos in merged
             }
@@ -158,7 +136,7 @@ public class VoxelPathfind
     {
         for (var i = 1; i < path.Count; ++i)
         {
-            if (SegmentViolatesAvoid(path[i - 1].p, path[i].p))
+            if (_avoid.Crosses(path[i - 1].p, path[i].p))
                 return true;
         }
         return false;
@@ -166,44 +144,37 @@ public class VoxelPathfind
 
     private List<Vector3>? BuildAroundAvoidWaypoints(Vector3 from, Vector3 to)
     {
-        var r = MathF.Sqrt(_minAvoidDistSq) * 1.02f;
+        var r = _avoid.Radius * 1.02f;
         if (r < 0.1f)
             return null;
 
-        var c = _avoidCenter;
-        var start = PushOutOfAvoid(from, r);
-        var end = PushOutOfAvoid(to, r);
+        var c = _avoid.Center;
 
-        if (!TryCircleTangentsXZ(start, c, r, out var s1, out var s2))
+        if (!TryCircleTangentsXZ(from, c, r, out var s1, out var s2))
             return null;
-        if (!TryCircleTangentsXZ(end, c, r, out var e1, out var e2))
+        if (!TryCircleTangentsXZ(to, c, r, out var e1, out var e2))
             return null;
 
         // match Y along the corridor
-        s1.Y = start.Y;
-        s2.Y = start.Y;
-        e1.Y = end.Y;
-        e2.Y = end.Y;
+        s1.Y = from.Y;
+        s2.Y = from.Y;
+        e1.Y = to.Y;
+        e2.Y = to.Y;
 
         List<Vector3>? best = null;
         var bestLen = float.MaxValue;
         foreach (var (ts, te) in new[] { (s1, e1), (s1, e2), (s2, e1), (s2, e2) })
         {
-            var path = new List<Vector3> { from };
-            if ((from - start).LengthSquared() > 0.01f)
-                path.Add(start);
-            path.Add(ts);
-            SampleCircleArc(ts, te, c, r, start.Y, end.Y, path);
+            var path = new List<Vector3> { from, ts };
+            SampleCircleArc(ts, te, c, r, from.Y, to.Y, path);
             path.Add(te);
-            if ((end - to).LengthSquared() > 0.01f)
-                path.Add(end);
             path.Add(to);
 
             // only keep corridors whose straight legs stay outside the disc
             var ok = true;
             for (var i = 1; i < path.Count; ++i)
             {
-                if (SegmentViolatesAvoid(path[i - 1], path[i]))
+                if (_avoid.Crosses(path[i - 1], path[i]))
                 {
                     ok = false;
                     break;
@@ -224,22 +195,7 @@ public class VoxelPathfind
         return best;
     }
 
-    private Vector3 PushOutOfAvoid(Vector3 p, float r)
-    {
-        var dx = p.X - _avoidCenter.X;
-        var dz = p.Z - _avoidCenter.Z;
-        var dSq = dx * dx + dz * dz;
-        if (dSq >= _minAvoidDistSq)
-            return p;
-        if (dSq < 1e-6f)
-        {
-            dx = 1;
-            dz = 0;
-            dSq = 1;
-        }
-        var scale = r / MathF.Sqrt(dSq);
-        return new Vector3(_avoidCenter.X + dx * scale, p.Y, _avoidCenter.Z + dz * scale);
-    }
+
 
     private static bool TryCircleTangentsXZ(Vector3 p, Vector3 c, float r, out Vector3 t1, out Vector3 t2)
     {
@@ -283,9 +239,6 @@ public class VoxelPathfind
         var leaf = _volume.FindLeafVoxel(p);
         return leaf.empty ? leaf.voxel : VoxelMap.InvalidVoxel;
     }
-
-    private bool SegmentViolatesAvoid(Vector3 a, Vector3 b)
-        => _avoidRadius > 0 && SegmentMinDistSqXZ(a, b) + 1e-3f < _minAvoidDistSq;
 
     public void Start(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos)
     {
@@ -571,8 +524,7 @@ public class VoxelPathfind
         if (nodeVoxel == _goalVoxel && enterPos != _goalPos && !VoxelSearch.LineOfSight(_volume, parentNode.Voxel, nodeVoxel, parentNode.Position, enterPos))
             return;
 
-        // hard-avoid: reject if enter point is closer than allowed (goal always allowed so we can reach the boundary)
-        if (_avoidRadius > 0 && nodeVoxel != _goalVoxel && FlatDistSq(enterPos) + 1e-3f < _minAvoidDistSq)
+        if (_avoid.Crosses(parentNode.Position, enterPos) || (nodeVoxel == _goalVoxel && _avoid.Crosses(enterPos, _goalPos)))
             return;
 
         var nodeIndex = _nodeLookup.GetValueOrDefault(nodeVoxel, -1);
@@ -626,7 +578,7 @@ public class VoxelPathfind
             var distanceSquared = (grandParentNode.Position - destPos).LengthSquared();
             if (distanceSquared <= _raycastLimitSq
                 && VoxelSearch.LineOfSight(_volume, grandParentNode.Voxel, destVoxel, grandParentNode.Position, destPos)
-                && !RaycastViolatesAvoid(grandParentNode.Position, destPos))
+                && !_avoid.Crosses(grandParentNode.Position, destPos))
             {
                 parentIndex = grandParentIndex;
                 baseDistance = MathF.Sqrt(distanceSquared);
@@ -663,33 +615,6 @@ public class VoxelPathfind
         }
 
         return parentBaseG + baseDistance + randomFactor + verticalPenalty + altitudePenalty;
-    }
-
-    private float FlatDistSq(Vector3 p)
-    {
-        var dx = p.X - _avoidCenter.X;
-        var dz = p.Z - _avoidCenter.Z;
-        return dx * dx + dz * dz;
-    }
-
-    private bool RaycastViolatesAvoid(Vector3 from, Vector3 to) => SegmentViolatesAvoid(from, to);
-
-    private float SegmentMinDistSqXZ(Vector3 a, Vector3 b)
-    {
-        var abx = b.X - a.X;
-        var abz = b.Z - a.Z;
-        var lenSq = abx * abx + abz * abz;
-        float t;
-        if (lenSq < 1e-6f)
-            t = 0;
-        else
-        {
-            t = ((_avoidCenter.X - a.X) * abx + (_avoidCenter.Z - a.Z) * abz) / lenSq;
-            t = Math.Clamp(t, 0f, 1f);
-        }
-        var dx = a.X + abx * t - _avoidCenter.X;
-        var dz = a.Z + abz * t - _avoidCenter.Z;
-        return dx * dx + dz * dz;
     }
 
     private float HeuristicDistance(ulong nodeVoxel, Vector3 v) => nodeVoxel != _goalVoxel ? (v - _goalPos).Length() * 0.999f : 0;

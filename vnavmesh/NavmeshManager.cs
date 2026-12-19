@@ -1,7 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Navmesh.Localization;
 using Dalamud.Game.ClientState.Conditions;
-using DotRecast.Detour;
 using FFXIVClientStructs.FFXIV.Client.LayoutEngine;
 using FFXIVClientStructs.FFXIV.Common.Component.BGCollision.Math;
 using Navmesh.Movement;
@@ -321,24 +320,9 @@ public sealed class NavmeshManager : IDisposable
 				}
 
 				var activeAvoidCenter = avoidRadius > 0 ? avoidCenter : null;
-				var effectiveTolerance = routeToleranceRatio;
-				var forceAvoidFilter = false;
-				if (activeAvoidCenter is { } ac && effectiveTolerance > 0f)
-				{
-					var safeMargin = avoidRadius + 1f;
-					var endpointsOutsideAvoid = NavmeshQuery.DistanceXZ(from, ac) > safeMargin && NavmeshQuery.DistanceXZ(to, ac) > safeMargin;
-					if (endpointsOutsideAvoid)
-						forceAvoidFilter = true;
-					else
-						effectiveTolerance = 0f;
-				}
-
-				IDtQueryFilter? filter = activeAvoidCenter is { } center && (forceAvoidFilter || NavmeshQuery.SegmentEntersAvoid(from, to, center, avoidRadius))
-					? new NavmeshQuery.AvoidRadiusFilter(center, avoidRadius)
-					: null;
-				var ground = Query.PathfindGroundRoute(from, to, UseRaycasts, UseStringPulling, range, combined.Token, filter, routeToleranceRatio: effectiveTolerance, avoidCenter: activeAvoidCenter, avoidRadius: avoidRadius);
-				if ((naturalness > 0 || effectiveTolerance > 0) && activeAvoidCenter == null && Navmesh != null)
-					GroundRouteOptimizer.Optimize(ground, Navmesh, naturalness, effectiveTolerance, combined.Token);
+				var ground = Query.PathfindGroundRoute(from, to, UseRaycasts, UseStringPulling, range, combined.Token, routeToleranceRatio, activeAvoidCenter, avoidRadius);
+				if ((naturalness > 0 || routeToleranceRatio > 0) && activeAvoidCenter == null && Navmesh != null)
+					GroundRouteOptimizer.Optimize(ground, Navmesh, naturalness, routeToleranceRatio, combined.Token);
 				return ground;
 			}, combined.Token);
 			Log($"Pathfinding done: {route.Waypoints.Count} waypoints");

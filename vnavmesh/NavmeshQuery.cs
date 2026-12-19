@@ -70,16 +70,12 @@ public class NavmeshQuery
 		}
 	}
 
-	// rejects any polys that intersect a circle XZ. start/end must be outside or FindPath fails
-	public class AvoidRadiusFilter(Vector3 center, float radius) : TeleportAwareFilter
+	// Conservative polygon filter for a second search when the ordinary route crosses the disc.
+	private sealed class AvoidRadiusFilter(AvoidanceCircle circle, long startRef, long endRef) : TeleportAwareFilter
 	{
-		private readonly float _cx = center.X;
-		private readonly float _cz = center.Z;
-		private readonly float _radius = radius;
-
 		public override bool PassFilter(long refs, DtMeshTile tile, DtPoly poly)
 		{
-			if (poly.vertCount == 0)
+			if (refs == startRef || refs == endRef || poly.vertCount == 0)
 				return true;
 
 			float sumX = 0, sumZ = 0;
@@ -102,34 +98,23 @@ public class NavmeshQuery
 				extentSq = MathF.Max(extentSq, dx * dx + dz * dz);
 			}
 
-			var distX = pcx - _cx;
-			var distZ = pcz - _cz;
-			var dist = MathF.Sqrt(distX * distX + distZ * distZ);
-			// treat poly as a disc around its center
-			return dist >= _radius + MathF.Sqrt(extentSq);
+			var distX = pcx - circle.Center.X;
+			var distZ = pcz - circle.Center.Z;
+			return MathF.Sqrt(distX * distX + distZ * distZ) >= circle.Radius + MathF.Sqrt(extentSq);
 		}
 	}
 
-	// true if XZ seg passes closer to center than allowed since you may start from inside
-	public static bool SegmentEntersAvoid(Vector3 from, Vector3 to, Vector3 center, float radius)
+	private static bool CrossesAvoidance(AvoidanceCircle circle, Vector3 from, List<Waypoint> path)
 	{
-		var abx = to.X - from.X;
-		var abz = to.Z - from.Z;
-		var lenSq = abx * abx + abz * abz;
-		float t;
-		if (lenSq < 1e-6f)
-			t = 0;
-		else
+		if (!circle.Active)
+			return false;
+		foreach (var point in path)
 		{
-			t = ((center.X - from.X) * abx + (center.Z - from.Z) * abz) / lenSq;
-			t = Math.Clamp(t, 0f, 1f);
+			if (circle.Crosses(from, point.Position))
+				return true;
+			from = point.Position;
 		}
-		var dx = from.X + abx * t - center.X;
-		var dz = from.Z + abz * t - center.Z;
-		var fromDx = from.X - center.X;
-		var fromDz = from.Z - center.Z;
-		var minAllowedSq = MathF.Min(radius * radius, fromDx * fromDx + fromDz * fromDz);
-		return dx * dx + dz * dz + 1e-3f < minAllowedSq;
+		return false;
 	}
 
 	public DtNavMeshQuery MeshQuery;
@@ -159,29 +144,44 @@ public class NavmeshQuery
 	private const int MinAltSearchIterations = 384;
 	private const int MaxAltSearchIterations = 1024;
 
-	public List<Waypoint> PathfindMesh(Vector3 from, Vector3 to, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, IDtQueryFilter? filter = null, float routeToleranceRatio = 0f, Vector3? avoidCenter = null, float avoidRadius = 0)
-		=> PathfindGroundRoute(from, to, useRaycast, useStringPulling, range, cancel, filter, routeToleranceRatio, avoidCenter, avoidRadius).Waypoints;
+	public List<Waypoint> PathfindMesh(Vector3 from, Vector3 to, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, float routeToleranceRatio = 0f, Vector3? avoidCenter = null, float avoidRadius = 0)
+		=> PathfindGroundRoute(from, to, useRaycast, useStringPulling, range, cancel, routeToleranceRatio, avoidCenter, avoidRadius).Waypoints;
 
-	public MacroRoute PathfindGroundRoute(Vector3 from, Vector3 to, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, IDtQueryFilter? filter = null, float routeToleranceRatio = 0f, Vector3? avoidCenter = null, float avoidRadius = 0)
+	public MacroRoute PathfindGroundRoute(Vector3 from, Vector3 to, bool useRaycast, bool useStringPulling, float range, CancellationToken cancel, float routeToleranceRatio = 0f, Vector3? avoidCenter = null, float avoidRadius = 0)
 	{
-		filter ??= _pathFilter;
+		cancel.ThrowIfCancellationRequested();
+		var circle = new AvoidanceCircle(from, avoidCenter, avoidRadius);
+		var startRef = FindNearestMeshPoly(from);
 		var effectiveTo = to;
-		var effectiveRange = range;
-		if (routeToleranceRatio > 0f && range >= 1.0f && TryJitterGoalWithinTolerance(to, range, filter, avoidCenter, avoidRadius) is { } jitteredTo)
+		if (routeToleranceRatio > 0 && range >= 1 && TryJitterGoalWithinTolerance(to, range, _pathFilter, avoidCenter, avoidRadius) is { } jittered)
+			effectiveTo = jittered;
+
+		var goalWasJittered = effectiveTo != to;
+		var endRef = FindNearestMeshPoly(effectiveTo);
+		IDtQueryFilter filter = _pathFilter;
+		List<Waypoint> FindBasePath(out List<long> polys)
 		{
-			effectiveTo = jitteredTo;
-			effectiveRange = 0f;
+			var tolerance = goalWasJittered ? 0 : range;
+			filter = _pathFilter;
+			var path = PathfindMeshCore(from, effectiveTo, startRef, endRef, useRaycast, useStringPulling, tolerance, cancel, filter, out polys);
+			if (!CrossesAvoidance(circle, from, path))
+				return path;
+
+			filter = new AvoidRadiusFilter(circle, startRef, endRef);
+			path = PathfindMeshCore(from, effectiveTo, startRef, endRef, useRaycast, useStringPulling, tolerance, cancel, filter, out polys);
+			if (!CrossesAvoidance(circle, from, path))
+				return path;
+			polys.Clear();
+			return [];
 		}
 
-		var startRef = FindNearestMeshPoly(from);
-		var endRef = FindNearestMeshPoly(effectiveTo);
-		var basePath = PathfindMeshCore(from, effectiveTo, startRef, endRef, useRaycast, useStringPulling, effectiveRange, cancel, filter, out var basePolys);
-		if (basePath.Count == 0 && effectiveTo != to)
+		var basePath = FindBasePath(out var basePolys);
+		if (basePath.Count == 0 && goalWasJittered)
 		{
+			goalWasJittered = false;
 			effectiveTo = to;
-			effectiveRange = range;
 			endRef = FindNearestMeshPoly(to);
-			basePath = PathfindMeshCore(from, to, startRef, endRef, useRaycast, useStringPulling, range, cancel, filter, out basePolys);
+			basePath = FindBasePath(out basePolys);
 		}
 		if (basePath.Count > 0)
 			effectiveTo = basePath[^1].Position;
@@ -206,7 +206,7 @@ public class NavmeshQuery
 					break;
 
 				var length = ComputePathLengthXZ(path);
-				if (length > baseLen * (1 + tolerance) || path.SequenceEqual(basePath) || !SameProtectedAreas(basePath, path))
+				if (CrossesAvoidance(circle, from, path) || length > baseLen * (1 + tolerance) || path.SequenceEqual(basePath) || !SameProtectedAreas(basePath, path))
 					continue;
 				var difference = RouteDifference(basePath, baseLen, path, cancel);
 				if (difference < 0.08f)
@@ -239,7 +239,7 @@ public class NavmeshQuery
 			CorridorPolys = chosenPolys,
 			IsFlying = false,
 			OriginalDestination = to,
-			GoalWasJittered = effectiveRange == 0 && range > 0 && effectiveTo != to,
+			GoalWasJittered = goalWasJittered,
 			DestinationTolerance = range,
 			BaselineLength = baseLen,
 		};

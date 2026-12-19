@@ -12,6 +12,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- Ground and flight routes now respect avoidance zones along every detour, including when the direct line is clear.
 - Ground routes now reject unreachable destinations and stop on reachable terrain within the requested range.
 - Flight routes no longer continue through obstacles to unreachable destinations or repeat the final waypoint.
 - Fixed flight path searches getting stuck at fine grid boundaries.

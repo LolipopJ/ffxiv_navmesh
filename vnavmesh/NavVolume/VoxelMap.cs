@@ -81,7 +81,7 @@ public class VoxelMap
 
         public (int x, int y, int z) WorldToVoxel(Vector3 v)
         {
-            var frac = (v - BoundsMin) * LevelDesc.InvCellSize;
+            var frac = ((v - BoundsMin) * LevelDesc.InvCellSize).Floor();
             return ((int)frac.X, (int)frac.Y, (int)frac.Z);
         }
         public Vector3 VoxelToWorld(int x, int y, int z) => BoundsMin + new Vector3(x + 0.5f, y + 0.5f, z + 0.5f) * LevelDesc.CellSize;
