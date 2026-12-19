@@ -1,7 +1,7 @@
 {
   "Author": "veyn",
   "Name": "vnavmesh",
-  "Punchline": "Move around!",
+  "Punchline": "阡陌交通，Move around!",
   "Description": "[LolipopJ Edition] Utility to automatically move the character around in the world, skilfully avoiding any obstacles. More randomized movement patterns and better obstacle avoidance.",
   "InternalName": "vnavmesh",
   "ApplicableVersion": "any",
