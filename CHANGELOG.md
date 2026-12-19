@@ -12,6 +12,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Fixed
 
+- Ground routes now reject unreachable destinations and stop on reachable terrain within the requested range.
 - Flight routes no longer continue through obstacles to unreachable destinations or repeat the final waypoint.
 - Fixed flight path searches getting stuck at fine grid boundaries.
 - Custom grid settings now use compatible cell sizes to prevent failed builds and misaligned flight paths.

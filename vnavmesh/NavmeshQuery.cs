@@ -28,8 +28,8 @@ public class NavmeshQuery
 	{
 		float IDtQueryHeuristic.GetCost(RcVec3f neighbourPos, RcVec3f endPos)
 		{
-			var dist = RcVec3f.Distance(neighbourPos, endPos) * DtDefaultQueryHeuristic.H_SCALE;
-			return dist < tolerance ? -1 : dist;
+			var dist = RcVec3f.Distance(neighbourPos, endPos);
+			return dist <= tolerance ? -1 : dist * DtDefaultQueryHeuristic.H_SCALE;
 		}
 	}
 
@@ -176,6 +176,15 @@ public class NavmeshQuery
 		var startRef = FindNearestMeshPoly(from);
 		var endRef = FindNearestMeshPoly(effectiveTo);
 		var basePath = PathfindMeshCore(from, effectiveTo, startRef, endRef, useRaycast, useStringPulling, effectiveRange, cancel, filter, out var basePolys);
+		if (basePath.Count == 0 && effectiveTo != to)
+		{
+			effectiveTo = to;
+			effectiveRange = range;
+			endRef = FindNearestMeshPoly(to);
+			basePath = PathfindMeshCore(from, to, startRef, endRef, useRaycast, useStringPulling, range, cancel, filter, out basePolys);
+		}
+		if (basePath.Count > 0)
+			effectiveTo = basePath[^1].Position;
 		var baseLen = ComputePathLengthXZ(basePath);
 		var chosenPath = basePath;
 		var chosenPolys = basePolys;
@@ -230,6 +239,7 @@ public class NavmeshQuery
 			CorridorPolys = chosenPolys,
 			IsFlying = false,
 			OriginalDestination = to,
+			GoalWasJittered = effectiveRange == 0 && range > 0 && effectiveTo != to,
 			DestinationTolerance = range,
 			BaselineLength = baseLen,
 		};
@@ -303,7 +313,7 @@ public class NavmeshQuery
 		cancel.ThrowIfCancellationRequested();
 		Span<long> path = stackalloc long[capacity];
 		var finStatus = MeshQuery.FinalizeSlicedFindPath(path, out var count, path.Length);
-		if (!finStatus.Succeeded() || finStatus.IsPartial() || finStatus.Has(DtStatus.DT_BUFFER_TOO_SMALL) || count == 0)
+		if (!finStatus.Succeeded() || finStatus.IsPartial() || finStatus.Has(DtStatus.DT_BUFFER_TOO_SMALL) || count == 0 || path[count - 1] != endRef)
 			return false;
 
 		polys.AddRange(path[..count]);
@@ -373,17 +383,23 @@ public class NavmeshQuery
 			var path = ArrayPool<long>.Shared.Rent(size);
 			try
 			{
-				var status = MeshQuery.FindPath(startRef, endRef, from.SystemToRecast(), to.SystemToRecast(), filter, opt, path, out var count, path.Length, out var reachedTolerance);
-				if (status.Failed() || count == 0)
+				var status = MeshQuery.FindPath(startRef, endRef, from.SystemToRecast(), to.SystemToRecast(), filter, opt, path, out var count, path.Length, out _);
+				if (!status.Succeeded() || count == 0)
 					return [];
 				if (status.Has(DtStatus.DT_BUFFER_TOO_SMALL))
 					continue;
-				if (status.IsPartial() && !reachedTolerance)
+				// A tolerance hit ends on the polygon before the candidate portal.
+				var last = path[count - 1];
+				if (FindNearestPointOnMeshPoly(to, last) is not { } reachable)
+					return [];
+				if (range > 0)
 				{
-					if (FindNearestPointOnMeshPoly(to, path[count - 1]) is not { } reachable)
+					if (Vector3.Distance(reachable, to) > range)
 						return [];
 					to = reachable;
 				}
+				else if (status.IsPartial() || last != endRef || DistanceXZ(reachable, to) > 0.001f)
+					return [];
 				polys.AddRange(path.AsSpan(0, count));
 				break;
 			}
@@ -394,7 +410,10 @@ public class NavmeshQuery
 		}
 		Service.Log.Debug($"Pathfind took {timer.Value().TotalSeconds:f3}s: {string.Join(", ", polys.Select(r => r.ToString("X")))}");
 
-		return BuildWaypointsFromPolys(from, to, polys, useStringPulling, cancel);
+		var waypoints = BuildWaypointsFromPolys(from, to, polys, useStringPulling, cancel);
+		if (waypoints.Count == 0)
+			polys.Clear();
+		return waypoints;
 	}
 
 	private List<Waypoint> BuildWaypointsFromPolys(Vector3 from, Vector3 to, List<long> polys, bool useStringPulling, CancellationToken cancel)
@@ -414,10 +433,12 @@ public class NavmeshQuery
 			try
 			{
 				var status = MeshQuery.FindStraightPath(from.SystemToRecast(), to.SystemToRecast(), CollectionsMarshal.AsSpan(polys), polys.Count, straight, out var count, straight.Length, 0);
-				if (status.Failed() || status.IsPartial() || count == 0)
+				if (!status.Succeeded() || status.IsPartial() || count == 0)
 					return [];
 				if (status.Has(DtStatus.DT_BUFFER_TOO_SMALL))
 					continue;
+				if ((straight[count - 1].flags & DtStraightPathFlags.DT_STRAIGHTPATH_END) == 0 || DistanceXZ(straight[count - 1].pos.RecastToSystem(), to) > 0.001f)
+					return [];
 
 				var res = new List<Waypoint>(count + 1);
 				foreach (var point in straight.AsSpan(0, count))

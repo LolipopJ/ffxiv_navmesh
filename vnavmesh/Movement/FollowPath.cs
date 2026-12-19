@@ -22,6 +22,7 @@ public class FollowPath : IDisposable
 	public float Tolerance = 0.25f;
 	public float DestinationTolerance = 0;
 	public Vector3? OriginalDestination { get; private set; }
+	private bool _goalWasJittered;
 	public List<Waypoint> Waypoints = [];
 	internal int RequestGeneration { get; private set; }
 	internal GroundPolicy Policy { get; private set; }
@@ -92,15 +93,10 @@ public class FollowPath : IDisposable
 			var b = player.Position;
 			var c = posPreviousFrame ?? b;
 
-			if (DestinationTolerance > 0)
+			if (!_goalWasJittered && DestinationTolerance > 0 && Vector3.Distance(b, OriginalDestination ?? Waypoints[^1].Position) <= DestinationTolerance)
 			{
-				var origDest = OriginalDestination;
-				var goalWasJittered = origDest.HasValue && (Waypoints[^1].Position - origDest.Value).LengthSquared() > 0.01f;
-				if (!goalWasJittered && (b - (origDest ?? Waypoints[^1].Position)).Length() <= DestinationTolerance)
-				{
-					Waypoints.Clear();
-					break;
-				}
+				Waypoints.Clear();
+				break;
 			}
 
 			if (CheckCondition(iid, out var proceed))
@@ -325,6 +321,7 @@ public class FollowPath : IDisposable
 		Policy = policy;
 		_millisecondsWithNoSignificantMovement = 0;
 		OriginalDestination = route.OriginalDestination;
+		_goalWasJittered = route.GoalWasJittered;
 		UpdateSharedState(route.Waypoints.Count > 0);
 		Waypoints = route.Waypoints;
 		IgnoreDeltaY = !route.IsFlying;

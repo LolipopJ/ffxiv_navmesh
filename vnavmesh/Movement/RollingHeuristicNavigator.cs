@@ -29,6 +29,7 @@ public sealed class MacroRoute
 	public List<long> CorridorPolys { get; init; } = [];
 	public bool IsFlying { get; init; }
 	public Vector3 OriginalDestination { get; init; }
+	public bool GoalWasJittered { get; init; }
 	public float DestinationTolerance { get; init; }
 	public float BaselineLength { get; init; }
 }
@@ -113,8 +114,7 @@ public sealed class RollingHeuristicNavigator
 			var wp0 = waypoints[0].Position;
 			CurrentLocalGoal = wp0;
 			var dist0 = DistanceMetric(playerPos, wp0, isGround);
-			var reachRadius = waypoints.Count == 1 ? MathF.Max(waypointTolerance, route.DestinationTolerance) : waypointTolerance;
-			var arrived = waypoints.Count == 1 && dist0 <= reachRadius;
+			var arrived = waypoints.Count == 1 && dist0 <= waypointTolerance;
 			var turnSpeed0 = dist0 < 2.5f ? float.PositiveInfinity : TightTurnSpeedDeg;
 			return new SteeringDecision(wp0, turnSpeed0, arrived);
 		}
@@ -133,8 +133,7 @@ public sealed class RollingHeuristicNavigator
 			var wp0 = waypoints[0].Position;
 			CurrentLocalGoal = wp0;
 			var dist0 = DistanceMetric(playerPos, wp0, isGround);
-			var reachRadius = waypoints.Count == 1 ? MathF.Max(waypointTolerance, route.DestinationTolerance) : waypointTolerance;
-			var arrived = waypoints.Count == 1 && dist0 <= reachRadius;
+			var arrived = waypoints.Count == 1 && dist0 <= waypointTolerance;
 			var turnSpeed0 = dist0 < 2.5f ? float.PositiveInfinity : TightTurnSpeedDeg;
 			return new SteeringDecision(wp0, turnSpeed0, arrived);
 		}
@@ -163,7 +162,7 @@ public sealed class RollingHeuristicNavigator
 
 		var goal = CurrentLocalGoal ?? wp0Now;
 		var finalDist = DistanceMetric(playerPos, waypoints[^1].Position, isGround);
-		var reached = waypoints.Count == 1 && finalDist <= MathF.Max(waypointTolerance, route.DestinationTolerance);
+		var reached = waypoints.Count == 1 && finalDist <= waypointTolerance;
 
 		var adaptiveTurn = _lastAdaptiveTurnSpeedDeg;
 		if (nearBarrier && finalDist < 2.5f)
