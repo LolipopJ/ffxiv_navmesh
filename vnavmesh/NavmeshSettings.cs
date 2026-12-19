@@ -6,6 +6,7 @@ using Navmesh.Localization;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 
@@ -65,10 +66,7 @@ public class NavmeshSettings
 
 
     public const float WorldSize = 2048f;
-    public const float MinCellSize = 0.1f;
-    public const float MaxCellSize = 1.0f;
-    public const float MinCellHeight = 0.1f;
-    public const float MaxCellHeight = 1.0f;
+    private static readonly float[] _cellSizes = [0.125f, 0.25f, 0.5f, 1f];
     public const int MaxTileCoreVoxels = 2048;
     public const long MaxVoxelizerVoxels = 1L << 28;
     public const int MinPolyMaxVerts = 3;
@@ -171,8 +169,8 @@ public class NavmeshSettings
                 break;
         }
 
-        CellSize = SnapCellSizeToTileWidth(ClampFinite(CellSize, MinCellSize, MaxCellSize, Default.CellSize), NumTiles[0]);
-        CellHeight = ClampFinite(CellHeight, MinCellHeight, MaxCellHeight, Default.CellHeight);
+        CellSize = CellOptions(true).MinBy(size => MathF.Abs(size - (float.IsFinite(CellSize) ? CellSize : Default.CellSize)));
+        CellHeight = CellOptions(false).MinBy(size => MathF.Abs(size - (float.IsFinite(CellHeight) ? CellHeight : Default.CellHeight)));
 
         AgentHeight = ClampFinite(AgentHeight, 0.1f, 5.0f, Default.AgentHeight);
         if (AgentHeight < CellHeight)
@@ -215,20 +213,12 @@ public class NavmeshSettings
             EdgeJumpMaxDrop = EdgeJumpMinDrop;
     }
 
-    public static float SnapCellSizeToTileWidth(float cellSize, int numTilesL1)
+    private IEnumerable<float> CellOptions(bool horizontal)
     {
-        var tileWidth = WorldSize / Math.Clamp(numTilesL1, 1, 32);
-        var minVoxels = Math.Max(1, (int)MathF.Ceiling(tileWidth / MaxCellSize - 1e-4f));
-        var maxVoxels = Math.Max(minVoxels, Math.Min(MaxTileCoreVoxels, (int)MathF.Floor(tileWidth / MinCellSize + 1e-4f)));
-
-        var clamped = Math.Clamp(cellSize, tileWidth / maxVoxels, tileWidth / minVoxels);
-        var exactVoxels = tileWidth / clamped;
-        var lowN = Math.Clamp((int)MathF.Floor(exactVoxels), minVoxels, maxVoxels);
-        var highN = Math.Clamp((int)MathF.Ceiling(exactVoxels), minVoxels, maxVoxels);
-
-        var lowCs = tileWidth / lowN;
-        var highCs = tileWidth / highN;
-        return MathF.Abs(lowCs - clamped) <= MathF.Abs(highCs - clamped) ? lowCs : highCs;
+        // All dimensions are powers of two. Each flight voxel must contain whole raster cells.
+        var tileWidth = WorldSize / NumTiles[0];
+        var voxelSize = tileWidth / NumTiles[1] / NumTiles[2];
+        return _cellSizes.Where(size => size <= voxelSize && (!horizontal || tileWidth / size <= MaxTileCoreVoxels));
     }
 
     private static float ClampFinite(float value, float min, float max, float fallback) =>
@@ -325,8 +315,8 @@ public class NavmeshSettings
 
     public void Draw()
     {
-        DrawConfigFloat(ref CellSize, MinCellSize, MaxCellSize, 0.01f, "cell_size", "settings.cell_size", "settings.cell_size.help", format: "%.4f");
-        DrawConfigFloat(ref CellHeight, MinCellHeight, MaxCellHeight, 0.01f, "cell_height", "settings.cell_height", "settings.cell_height.help");
+        DrawConfigCombo(ref CellSize, CellOptions(true), "cell_size", "settings.cell_size", "settings.cell_size.help");
+        DrawConfigCombo(ref CellHeight, CellOptions(false), "cell_height", "settings.cell_height", "settings.cell_height.help");
         DrawConfigFloat(ref AgentHeight, 0.1f, 5.0f, 0.1f, "agent_height", "settings.agent_height", "settings.agent_height.help");
         DrawConfigFloat(ref AgentRadius, 0.0f, 5.0f, 0.1f, "agent_radius", "settings.agent_radius", "settings.agent_radius.help");
         DrawConfigFloat(ref AgentMaxClimb, 0.1f, 5.0f, 0.1f, "agent_max_climb", "settings.agent_max_climb", "settings.agent_max_climb.help");
@@ -345,9 +335,9 @@ public class NavmeshSettings
         DrawConfigInt(ref PolyMaxVerts, MinPolyMaxVerts, MaxPolyMaxVerts, 1, "poly_max_verts", "settings.poly_max_verts", "settings.poly_max_verts.help");
         DrawConfigFloat(ref DetailSampleDist, 0.0f, 16.0f, 1.0f, "detail_sample_dist", "settings.detail_sample_dist", "settings.detail_sample_dist.help"); // TODO: verify that it's actually in voxels
         DrawConfigFloat(ref DetailMaxSampleError, 0.0f, 16.0f, 1.0f, "detail_max_sample_error", "settings.detail_max_sample_error", "settings.detail_max_sample_error.help"); // TODO: verify that it's actually in voxels
-        DrawConfigPow2IntCombo(ref NumTiles[0], "l1_tile_count", "settings.l1_tile_count", "settings.l1_tile_count.help");
-        DrawConfigPow2IntCombo(ref NumTiles[1], "l2_tile_count", "settings.l2_tile_count", "settings.l2_tile_count.help");
-        DrawConfigPow2IntCombo(ref NumTiles[2], "l3_voxel_count", "settings.l3_voxel_count", "settings.l3_voxel_count.help");
+        DrawConfigCombo(ref NumTiles[0], _numTileOptions, "l1_tile_count", "settings.l1_tile_count", "settings.l1_tile_count.help");
+        DrawConfigCombo(ref NumTiles[1], _numTileOptions, "l2_tile_count", "settings.l2_tile_count", "settings.l2_tile_count.help");
+        DrawConfigCombo(ref NumTiles[2], _numTileOptions, "l3_voxel_count", "settings.l3_voxel_count", "settings.l3_voxel_count.help");
 
         ImGui.Checkbox($"{Loc.T("settings.generate_edge_climb_links")}###generate_edge_climb_links", ref GenerateEdgeClimbLinks);
         ImGuiComponents.HelpMarker(Loc.T("settings.generate_edge_climb_links.help"));
@@ -400,16 +390,16 @@ public class NavmeshSettings
         ImGuiComponents.HelpMarker(Loc.T(helpKey));
     }
 
-    private void DrawConfigPow2IntCombo(ref int value, string id, string labelKey, string helpKey)
+    private void DrawConfigCombo<T>(ref T value, IEnumerable<T> options, string id, string labelKey, string helpKey) where T : struct, IEquatable<T>
     {
         ImGui.SetNextItemWidth(300);
         using (var combo = ImRaii.Combo($"{Loc.T(labelKey)}###{id}", value.ToString()))
         {
             if (combo)
             {
-                foreach (var opt in _numTileOptions)
+                foreach (var opt in options)
                 {
-                    var selected = opt == value;
+                    var selected = opt.Equals(value);
                     if (ImGui.Selectable($"{opt}###{id}_{opt}", selected))
                     {
                         value = opt;

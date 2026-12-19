@@ -126,15 +126,17 @@ public class NavmeshRasterizer
         _walkableNormalThreshold = walkableNormalThreshold;
         if (voxelizer != null)
         {
-            var dx = (heightfield.width - 2 * heightfield.borderSize) / voxelizer.NumX;
-            var dy = _maxY / voxelizer.NumY;
-            var dz = (heightfield.height - 2 * heightfield.borderSize) / voxelizer.NumZ;
-            if (!BitOperations.IsPow2(dx) || !BitOperations.IsPow2(dy) || !BitOperations.IsPow2(dz))
-                throw new Exception($"Cell size mismatch: {dx}x{dy}x{dz}");
-            _voxShiftX = BitOperations.Log2((uint)dx);
-            _voxShiftY = BitOperations.Log2((uint)dy);
-            _voxShiftZ = BitOperations.Log2((uint)dz);
+            _voxShiftX = VoxelShift(heightfield.width - 2 * heightfield.borderSize, voxelizer.NumX);
+            _voxShiftY = VoxelShift(_maxY, voxelizer.NumY);
+            _voxShiftZ = VoxelShift(heightfield.height - 2 * heightfield.borderSize, voxelizer.NumZ);
         }
+    }
+
+    private static int VoxelShift(int cells, int voxels)
+    {
+        if (cells % voxels != 0 || !BitOperations.IsPow2(cells / voxels))
+            throw new ArgumentException($"Cannot map {cells} raster cells to {voxels} voxels");
+        return BitOperations.Log2((uint)(cells / voxels));
     }
 
     public void Rasterize(SceneExtractor geom, SceneExtractor.MeshType types, bool perMeshInteriors, bool solidBelowNonManifold)
