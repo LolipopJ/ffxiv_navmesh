@@ -49,6 +49,12 @@ public class VoxelPathfind
 
     public List<(ulong voxel, Vector3 p)> FindPath(ulong fromVoxel, ulong toVoxel, Vector3 fromPos, Vector3 toPos, bool useRaycast, bool returnIntermediatePoints, CancellationToken cancel, Vector3? avoidCenter = null, float avoidRadius = 0, bool allowPerturbation = false)
     {
+        cancel.ThrowIfCancellationRequested();
+        if (fromVoxel == VoxelMap.InvalidVoxel || toVoxel == VoxelMap.InvalidVoxel || VoxelAt(toPos) != toVoxel)
+            return [];
+        if (VoxelAt(fromPos) != fromVoxel)
+            fromPos = VoxelSearch.FindClosestVoxelPoint(_volume, fromVoxel, fromPos);
+
         _useRaycast = useRaycast;
         _allowPerturbation = allowPerturbation;
         _avoidCenter = avoidCenter ?? default;
@@ -138,8 +144,6 @@ public class VoxelPathfind
                 if (leg.Count == 0 || PathViolatesAvoid(leg))
                     return null;
                 leg.RemoveAt(0); // already have curPos in merged
-                if (leg.Count == 0 || (leg[^1].p - nextPos).LengthSquared() > 0.01f)
-                    leg.Add((nextVoxel, nextPos));
             }
 
             merged.AddRange(leg);
@@ -147,8 +151,6 @@ public class VoxelPathfind
             curVoxel = nextVoxel;
         }
 
-        if (merged.Count == 0 || (merged[^1].p - toPos).LengthSquared() > 0.01f)
-            merged.Add((toVoxel, toPos));
         return PathViolatesAvoid(merged) ? null : merged;
     }
 
@@ -279,9 +281,7 @@ public class VoxelPathfind
     private ulong VoxelAt(Vector3 p)
     {
         var leaf = _volume.FindLeafVoxel(p);
-        if (leaf.empty)
-            return leaf.voxel;
-        return VoxelSearch.FindNearestEmptyVoxel(_volume, p, new Vector3(5, 5, 5));
+        return leaf.empty ? leaf.voxel : VoxelMap.InvalidVoxel;
     }
 
     private bool SegmentViolatesAvoid(Vector3 a, Vector3 b)
@@ -349,7 +349,7 @@ public class VoxelPathfind
     private List<(ulong voxel, Vector3 p)> BuildPathToVisitedNode(int nodeIndex, bool returnIntermediatePoints)
     {
         var res = new List<(ulong voxel, Vector3 p)>();
-        if (nodeIndex < _nodes.Count)
+        if (nodeIndex < _nodes.Count && _nodes[nodeIndex].Voxel == _goalVoxel)
         {
             var nodeSpan = NodeSpan;
             ref var lastNode = ref nodeSpan[nodeIndex];
@@ -377,6 +377,9 @@ public class VoxelPathfind
                 nodeIndex = nextIndex;
             }
             res.Reverse();
+            // The remaining segment is entirely inside the same empty leaf.
+            if (res[^1].p != _goalPos)
+                res.Add((_goalVoxel, _goalPos));
         }
         return res;
     }
@@ -562,7 +565,11 @@ public class VoxelPathfind
     {
         var nodeSpan = NodeSpan;
         ref var parentNode = ref nodeSpan[parentIndex];
-        var enterPos = nodeVoxel == _goalVoxel ? _goalPos : VoxelSearch.FindClosestVoxelPoint(_volume, nodeVoxel, parentNode.Position);
+        // A diagonal into a finer neighbour can cross a solid sibling.
+        var enterPos = nodeVoxel == _goalVoxel && VoxelSearch.LineOfSight(_volume, parentNode.Voxel, nodeVoxel, parentNode.Position, _goalPos)
+            ? _goalPos : VoxelSearch.FindClosestVoxelPoint(_volume, nodeVoxel, parentNode.Position);
+        if (nodeVoxel == _goalVoxel && enterPos != _goalPos && !VoxelSearch.LineOfSight(_volume, parentNode.Voxel, nodeVoxel, parentNode.Position, enterPos))
+            return;
 
         // hard-avoid: reject if enter point is closer than allowed (goal always allowed so we can reach the boundary)
         if (_avoidRadius > 0 && nodeVoxel != _goalVoxel && FlatDistSq(enterPos) + 1e-3f < _minAvoidDistSq)

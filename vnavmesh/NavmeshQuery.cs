@@ -554,9 +554,7 @@ public class NavmeshQuery
 		Service.Log.Debug($"Pathfind took {timer.Value().TotalSeconds:f3}s: {string.Join(", ", voxelPath.Select(r => $"{r.p} {r.voxel:X}"))}");
 
 		// TODO: string-pulling support
-		var res = voxelPath.Select(r => new Waypoint(r.p)).ToList();
-		res.Add(new(to));
-		return res;
+		return voxelPath.Select(r => new Waypoint(r.p)).ToList();
 	}
 
 	public bool IsPointOnMesh(Vector3 p, float halfExtentY = 5, bool allowUnreachable = true)
