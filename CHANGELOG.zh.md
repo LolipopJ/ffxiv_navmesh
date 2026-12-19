@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [v2026.1220.0] - 2026-12-20
+
 ### 变更
 
 - 加快飞行寻路，尤其是长距离飞行。上方有足够空间时，可直接爬升越过障碍物。
@@ -57,5 +59,6 @@
 - 移除「导航网格管理」页中写死的位图导出路径，改为默认指向插件配置目录的可编辑路径。
 - 加强自定义导航网格参数的范围校验与自动对齐，避免无效配置导致网格异常或区域断连。
 
-[unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/compare/v2026.1218.0...master
+[unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/compare/v2026.1220.0...master
+[v2026.1220.0]: https://github.com/LolipopJ/ffxiv_navmesh/compare/v2026.1218.0...v2026.1220.0
 [v2026.1218.0]: https://github.com/LolipopJ/ffxiv_navmesh/commits/v2026.1218.0

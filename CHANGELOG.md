@@ -6,6 +6,8 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [v2026.1220.0] - 2026-12-20
+
 ### Changed
 
 - Faster flight planning, especially over long distances. Flights can climb over obstacles when there is enough clearance.
@@ -57,5 +59,6 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 - Replace the hardcoded bitmap export path in `Navmesh manager` with an editable path defaulting to the plugin config folder.
 - Enforce valid ranges and automatic alignment for custom navmesh settings to prevent broken meshes or disconnected zones.
 
-[unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/compare/v2026.1218.0...master
+[unreleased]: https://github.com/LolipopJ/ffxiv_navmesh/compare/v2026.1220.0...master
+[v2026.1220.0]: https://github.com/LolipopJ/ffxiv_navmesh/compare/v2026.1218.0...v2026.1220.0
 [v2026.1218.0]: https://github.com/LolipopJ/ffxiv_navmesh/commits/v2026.1218.0
