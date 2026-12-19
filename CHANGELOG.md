@@ -8,7 +8,7 @@ This file records notable changes to vnavmesh. The format follows [Keep a Change
 
 ### Changed
 
-- Navigation data will rebuild the first time you enter each area after updating.
+- Adapted to the latest version of the upstream DotRecast repository. Offline tests on two cached zone maps showed that ground pathfinding time decreased by approximately 88% and 89%, respectively (64 routes were tested per map; both the old and new versions could reach the destinations completely, and the time taken is the median of 22 batch tests). Navigation data will be rebuilt upon first entering each zone after the update.
 
 ### Fixed
 

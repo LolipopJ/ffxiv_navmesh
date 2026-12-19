@@ -25,7 +25,7 @@ vnavmesh/                        Dalamud plugin (Dalamud.NET.Sdk/15.0.0, .NET 10
   NavVolume/                     3D voxelization, pathfinding, search, and string-pulling
   Render/                        SharpDX D3D11 helpers and analytic debug meshes
   Debug/                         ImGui debug views and OBJ export
-DotRecast/                       Git submodule (pinned fork: xanunderscore/DotRecast)
+DotRecast/                       Git submodule (pinned fork: LolipopJ/DotRecast)
 .github/workflows/               Self-hosted release workflow (release.yml)
 .github/scripts/                 Release pipeline scripts (release.sh, release_tools.py)
 CHANGELOG.md                     English changelog (Keep a Changelog)
@@ -71,7 +71,7 @@ Record user-visible changes in both `CHANGELOG.md` and `CHANGELOG.zh.md` under `
 
 ## Vendoring / submodule policy
 
-`DotRecast/` is a pinned git submodule pointing to `https://github.com/xanunderscore/DotRecast`. Avoid editing files inside `DotRecast/` directly when implementing plugin features; if an upstream change is genuinely required, update the fork first and bump the submodule commit deliberately, then rebuild `vnavmesh.sln`.
+`DotRecast/` is a pinned git submodule pointing to `https://github.com/LolipopJ/DotRecast`. Avoid editing files inside `DotRecast/` directly when implementing plugin features; if an upstream change is genuinely required, update the fork first and bump the submodule commit deliberately, then rebuild `vnavmesh.sln`.
 
 ## Editing these instructions
 
