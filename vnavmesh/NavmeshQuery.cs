@@ -4,19 +4,24 @@ using DotRecast.Detour;
 using Navmesh.Movement;
 using Navmesh.NavVolume;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace Navmesh;
 
 public class NavmeshQuery
 {
-	private class IntersectQuery : IDtPolyQuery
+	private struct IntersectQuery : IDtPolyQuery
 	{
-		public readonly List<long> Result = [];
-		public void Process(DtMeshTile tile, DtPoly poly, long refs) => Result.Add(refs);
+		public readonly List<long> Result;
+		public IntersectQuery() => Result = [];
+
+		public void Process(DtMeshTile tile, ReadOnlySpan<int> polys, ReadOnlySpan<long> polyRefs, int count)
+			=> Result.AddRange(polyRefs[..count]);
 	}
 
 	public class GoalRadiusHeuristic(float tolerance) : IDtQueryHeuristic
@@ -279,7 +284,8 @@ public class NavmeshQuery
 			return false;
 
 		cancel.ThrowIfCancellationRequested();
-		var initStatus = MeshQuery.InitSlicedFindPath(startRef, endRef, from.SystemToRecast(), to.SystemToRecast(), filter, 0, filter, 0f);
+		int capacity = budget;
+		var initStatus = MeshQuery.InitSlicedFindPath(startRef, endRef, from.SystemToRecast(), to.SystemToRecast(), filter, new DtFindPathOption(filter, 0, 0f));
 		if (initStatus.Failed())
 			return false;
 
@@ -294,12 +300,14 @@ public class NavmeshQuery
 		if (!status.Succeeded() || status.InProgress())
 			return false;
 
-		var finStatus = MeshQuery.FinalizeSlicedFindPath(ref polys);
-		if (!finStatus.Succeeded() || finStatus.IsPartial() || polys.Count == 0)
+		cancel.ThrowIfCancellationRequested();
+		Span<long> path = stackalloc long[capacity];
+		var finStatus = MeshQuery.FinalizeSlicedFindPath(path, out var count, path.Length);
+		if (!finStatus.Succeeded() || finStatus.IsPartial() || finStatus.Has(DtStatus.DT_BUFFER_TOO_SMALL) || count == 0)
 			return false;
 
-		cancel.ThrowIfCancellationRequested();
-		waypoints = BuildWaypointsFromPolys(from, to, polys, useStringPulling);
+		polys.AddRange(path[..count]);
+		waypoints = BuildWaypointsFromPolys(from, to, polys, useStringPulling, cancel);
 		return waypoints.Count >= 2;
 	}
 
@@ -359,36 +367,68 @@ public class NavmeshQuery
 
 		var timer = Timer.Create();
 		var opt = new DtFindPathOption(range > 0 ? new GoalRadiusHeuristic(range) : DtDefaultQueryHeuristic.Default, useRaycast ? DtFindPathOptions.DT_FINDPATH_ANY_ANGLE : 0, useRaycast ? float.MaxValue : 0);
-		MeshQuery.FindPath(startRef, endRef, from.SystemToRecast(), to.SystemToRecast(), filter, ref polys, opt);
-		if (polys.Count == 0)
+		for (int size = 256; ; size = checked(size * 2))
 		{
-			Service.Log.Error($"Failed to find a path from {from} ({startRef:X}) to {to} ({endRef:X}): failed to find path on mesh");
-			return [];
+			cancel.ThrowIfCancellationRequested();
+			var path = ArrayPool<long>.Shared.Rent(size);
+			try
+			{
+				var status = MeshQuery.FindPath(startRef, endRef, from.SystemToRecast(), to.SystemToRecast(), filter, opt, path, out var count, path.Length, out var reachedTolerance);
+				if (status.Failed() || count == 0)
+					return [];
+				if (status.Has(DtStatus.DT_BUFFER_TOO_SMALL))
+					continue;
+				if (status.IsPartial() && !reachedTolerance)
+				{
+					if (FindNearestPointOnMeshPoly(to, path[count - 1]) is not { } reachable)
+						return [];
+					to = reachable;
+				}
+				polys.AddRange(path.AsSpan(0, count));
+				break;
+			}
+			finally
+			{
+				ArrayPool<long>.Shared.Return(path);
+			}
 		}
 		Service.Log.Debug($"Pathfind took {timer.Value().TotalSeconds:f3}s: {string.Join(", ", polys.Select(r => r.ToString("X")))}");
 
-		cancel.ThrowIfCancellationRequested();
-		return BuildWaypointsFromPolys(from, to, polys, useStringPulling);
+		return BuildWaypointsFromPolys(from, to, polys, useStringPulling, cancel);
 	}
 
-	private List<Waypoint> BuildWaypointsFromPolys(Vector3 from, Vector3 to, List<long> polys, bool useStringPulling)
+	private List<Waypoint> BuildWaypointsFromPolys(Vector3 from, Vector3 to, List<long> polys, bool useStringPulling, CancellationToken cancel)
 	{
-		var endPos = to.SystemToRecast();
-		if (useStringPulling)
-		{
-			var straightPath = new List<DtStraightPath>();
-			var success = MeshQuery.FindStraightPath(from.SystemToRecast(), endPos, polys, ref straightPath, 1024, 0);
-			if (success.Failed())
-				Service.Log.Error($"Failed to find straight path from {from} to {to} ({success.Value:X})");
-			var res = straightPath.Select(p => new Waypoint(p.pos.RecastToSystem(), GetAreaId(p.refs))).ToList();
-			res.Add(new(endPos.RecastToSystem()));
-			return res;
-		}
-		else
+		cancel.ThrowIfCancellationRequested();
+		if (!useStringPulling)
 		{
 			var res = polys.Select(r => new Waypoint(MeshQuery.GetAttachedNavMesh().GetPolyCenter(r).RecastToSystem(), GetAreaId(r))).ToList();
-			res.Add(new(endPos.RecastToSystem()));
+			res.Add(new(to));
 			return res;
+		}
+
+		for (int size = 1024; ; size = checked(size * 2))
+		{
+			cancel.ThrowIfCancellationRequested();
+			var straight = ArrayPool<DtStraightPath>.Shared.Rent(size);
+			try
+			{
+				var status = MeshQuery.FindStraightPath(from.SystemToRecast(), to.SystemToRecast(), CollectionsMarshal.AsSpan(polys), polys.Count, straight, out var count, straight.Length, 0);
+				if (status.Failed() || status.IsPartial() || count == 0)
+					return [];
+				if (status.Has(DtStatus.DT_BUFFER_TOO_SMALL))
+					continue;
+
+				var res = new List<Waypoint>(count + 1);
+				foreach (var point in straight.AsSpan(0, count))
+					res.Add(new(point.pos.RecastToSystem(), GetAreaId(point.refs)));
+				res.Add(new(to));
+				return res;
+			}
+			finally
+			{
+				ArrayPool<DtStraightPath>.Shared.Return(straight);
+			}
 		}
 	}
 
@@ -434,20 +474,36 @@ public class NavmeshQuery
 		var snappedFrom = snappedFromRc.RecastToSystem();
 		if (MathF.Abs(snappedFrom.Y - from.Y) > 2.0f)
 			return false;
-		DtRaycastHit hit = new() { path = [] };
-		var status = MeshQuery.Raycast(startRef, snappedFromRc, to.SystemToRecast(), _reachableFilter, 0, ref hit, 0);
-		if (!status.Succeeded() || hit.t < 1.0f)
-			return false;
-		// Detour Raycast is 2D XZ and ignores to.Y; verify the terminal polygon actually matches to's elevation
-		if (hit.path.Count > 0)
+		return RaycastReachesTarget(MeshQuery, startRef, snappedFromRc, to, _reachableFilter);
+	}
+
+	internal static bool RaycastReachesTarget(DtNavMeshQuery query, long startRef, RcVec3f snappedFrom, Vector3 to, IDtQueryFilter filter)
+	{
+		var target = to.SystemToRecast();
+		for (int size = 32; ; size = checked(size * 2))
 		{
-			var lastRef = hit.path[^1];
-			if (MeshQuery.ClosestPointOnPoly(lastRef, to.SystemToRecast(), out var endOnPolyRc, out _).Failed())
-				return false;
-			var endOnPoly = endOnPolyRc.RecastToSystem();
-			return MathF.Abs(endOnPoly.Y - to.Y) <= 1.5f && DistanceXZ(endOnPoly, to) <= 1.0f;
+			var path = ArrayPool<long>.Shared.Rent(size);
+			try
+			{
+				var hit = new DtRaycastHit { path = path, maxPath = path.Length };
+				var status = query.Raycast(startRef, snappedFrom, target, filter, 0, ref hit, 0);
+				if (status.Failed())
+					return false;
+				if (status.Has(DtStatus.DT_BUFFER_TOO_SMALL))
+					continue;
+				if (!status.Succeeded() || status.IsPartial() || hit.t < 1 || hit.pathCount == 0)
+					return false;
+				if (query.ClosestPointOnPoly(path[hit.pathCount - 1], target, out var projected, out _).Failed())
+					return false;
+
+				var end = projected.RecastToSystem();
+				return MathF.Abs(end.Y - to.Y) <= 1.5f && DistanceXZ(end, to) <= 1.0f;
+			}
+			finally
+			{
+				ArrayPool<long>.Shared.Return(path);
+			}
 		}
-		return MathF.Abs(snappedFrom.Y - to.Y) <= 1.5f;
 	}
 
 	internal static float DistanceXZ(Vector3 a, Vector3 b)
@@ -519,7 +575,7 @@ public class NavmeshQuery
 	public List<long> FindIntersectingMeshPolys(Vector3 p, Vector3 halfExtent, bool allowUnreachable = true)
 	{
 		IntersectQuery query = new();
-		MeshQuery.QueryPolygons(p.SystemToRecast(), halfExtent.SystemToRecast(), allowUnreachable ? _filter : _reachableFilter, query);
+		MeshQuery.QueryPolygons(p.SystemToRecast(), halfExtent.SystemToRecast(), allowUnreachable ? _filter : _reachableFilter, ref query);
 		return query.Result;
 	}
 
@@ -554,7 +610,7 @@ public class NavmeshQuery
 				continue; // already visited
 
 			MeshQuery.GetAttachedNavMesh().GetTileAndPolyByRefUnsafe(next, out var nextTile, out var nextPoly);
-			for (int i = nextTile.polyLinks[nextPoly.index]; i != DtNavMesh.DT_NULL_LINK; i = nextTile.links[i].next)
+			for (int i = nextPoly.firstLink; i != DtDetour.DT_NULL_LINK; i = nextTile.links[i].next)
 			{
 				long neighbourRef = nextTile.links[i].refs;
 				if (neighbourRef != 0)

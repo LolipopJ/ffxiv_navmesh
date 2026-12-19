@@ -12,7 +12,7 @@ namespace Navmesh;
 public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? Volume)
 {
 	public static readonly uint Magic = 0x444D564E; // 'NVMD'
-	public static readonly uint Version = 26;
+	public static readonly uint Version = 27;
 	public const int FLAG_UNREACHABLE = 0x10;
 	public readonly List<(Vector3 Start, Vector3 End)> Links = []; // not serialized! actual links are added directly to the DtNavMesh, this field exists for visualization purposes
 
@@ -62,19 +62,26 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 	{
 		var numTiles = reader.ReadInt32();
 		var opts = DeserializeMeshParams(reader);
-		var result = new DtNavMesh(opts, reader.ReadInt32());
+		var result = new DtNavMesh();
+		if (result.Init(in opts, reader.ReadInt32()).Failed())
+			throw new InvalidDataException("Invalid navigation mesh parameters.");
 		for (int i = 0; i < numTiles; ++i)
 		{
 			var tileRef = reader.ReadInt64();
 			var tile = DeserializeMeshTile(reader);
-			result.AddTile(tile, i, tileRef);
+			if (result.AddTile(tile, 0, tileRef, out _).Failed())
+				throw new InvalidDataException($"Unable to restore navigation tile {tileRef}.");
 		}
 		return result;
 	}
 
 	private static void SerializeMesh(BinaryWriter writer, DtNavMesh mesh)
 	{
-		writer.Write(mesh.GetTileCount());
+		int count = 0;
+		for (int i = 0; i < mesh.GetMaxTiles(); ++i)
+			if (mesh.GetTile(i)?.data?.header != null)
+				++count;
+		writer.Write(count);
 		SerializeMeshParams(writer, mesh.GetParams());
 		writer.Write(mesh.GetMaxVertsPerPoly());
 
@@ -110,8 +117,8 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 	{
 		var tile = new DtMeshData();
 		tile.header = new();
-		tile.header.magic = DtNavMesh.DT_NAVMESH_MAGIC;
-		tile.header.version = DtNavMesh.DT_NAVMESH_VERSION;
+		tile.header.magic = DtDetour.DT_NAVMESH_MAGIC;
+		tile.header.version = DtDetour.DT_NAVMESH_VERSION;
 		tile.header.x = reader.ReadInt32();
 		tile.header.y = reader.ReadInt32();
 		tile.header.layer = reader.ReadInt32();
@@ -142,7 +149,7 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 			for (int j = 0; j < nv; ++j)
 				poly.neis[j] = reader.ReadUInt16();
 		}
-		//tile.header.maxLinkCount = reader.ReadInt32(); - some legacy thing, always 0
+		tile.header.maxLinkCount = reader.ReadInt32();
 
 		tile.header.detailMeshCount = reader.ReadInt32();
 		tile.detailMeshes = new DtPolyDetail[tile.header.detailMeshCount];
@@ -165,12 +172,12 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 		for (int i = 0; i < tile.header.bvNodeCount; ++i)
 		{
 			var node = tile.bvTree[i] = new();
-			node.bmin[0] = reader.ReadInt32();
-			node.bmin[1] = reader.ReadInt32();
-			node.bmin[2] = reader.ReadInt32();
-			node.bmax[0] = reader.ReadInt32();
-			node.bmax[1] = reader.ReadInt32();
-			node.bmax[2] = reader.ReadInt32();
+			node.bmin.X = reader.ReadInt32();
+			node.bmin.Y = reader.ReadInt32();
+			node.bmin.Z = reader.ReadInt32();
+			node.bmax.X = reader.ReadInt32();
+			node.bmax.Y = reader.ReadInt32();
+			node.bmax.Z = reader.ReadInt32();
 			node.i = reader.ReadInt32();
 		}
 
@@ -219,7 +226,7 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 			for (int j = 0; j < poly.vertCount; ++j)
 				writer.Write((ushort)poly.neis[j]);
 		}
-		//writer.Write(tile.header.maxLinkCount); - some legacy thing, always 0
+		writer.Write(tile.header.maxLinkCount);
 
 		writer.Write(tile.header.detailMeshCount);
 		for (int i = 0; i < tile.header.detailMeshCount; ++i)
@@ -244,12 +251,12 @@ public record class Navmesh(int CustomizationVersion, DtNavMesh Mesh, VoxelMap? 
 		for (int i = 0; i < tile.header.bvNodeCount; ++i)
 		{
 			var node = tile.bvTree[i];
-			writer.Write(node.bmin[0]);
-			writer.Write(node.bmin[1]);
-			writer.Write(node.bmin[2]);
-			writer.Write(node.bmax[0]);
-			writer.Write(node.bmax[1]);
-			writer.Write(node.bmax[2]);
+			writer.Write(node.bmin.X);
+			writer.Write(node.bmin.Y);
+			writer.Write(node.bmin.Z);
+			writer.Write(node.bmax.X);
+			writer.Write(node.bmax.Y);
+			writer.Write(node.bmax.Z);
 			writer.Write(node.i);
 		}
 

@@ -61,9 +61,11 @@ public class NavmeshBuilder
         navmeshParams.tileWidth = (BoundsMax.X - BoundsMin.X) / NumTilesX;
         navmeshParams.tileHeight = (BoundsMax.Z - BoundsMin.Z) / NumTilesZ;
         navmeshParams.maxTiles = NumTilesX * NumTilesZ;
-        navmeshParams.maxPolys = 1 << DtNavMesh.DT_POLY_BITS;
+        navmeshParams.maxPolys = 1 << DtDetour.DT_POLY_BITS;
 
-        var navmesh = new DtNavMesh(navmeshParams, Settings.PolyMaxVerts);
+        var navmesh = new DtNavMesh();
+        if (navmesh.Init(in navmeshParams, Settings.PolyMaxVerts).Failed())
+            throw new InvalidOperationException("Unable to initialize the navigation mesh.");
         var volume = flyable ? new VoxelMap(BoundsMin, BoundsMax, Settings.NumTiles) : null;
         Navmesh = new(navmeshVersion, navmesh, volume);
 
@@ -179,8 +181,8 @@ public class NavmeshBuilder
                     vox = builtTiles[x, z].Volume;
                 }
 
-                if (tile != null)
-                    Navmesh.Mesh.AddTile(tile, 0, 0);
+                if (tile != null && Navmesh.Mesh.AddTile(tile, 0, 0, out _).Failed())
+                    throw new InvalidOperationException($"Unable to add navigation tile ({x}, {z}).");
                 if (Navmesh.Volume != null && vox != null)
                     MergeTile(Navmesh.Volume, x, z, vox);
             }
@@ -293,10 +295,10 @@ public class NavmeshBuilder
         // 6. build contours around regions, then simplify them to reduce vertex count
         // contour set is just a list of contours, each of which is (when projected to XZ plane) a simple non-convex polygon that belong to a single region with a single area id
         var polyMaxEdgeLenVoxels = (int)(Settings.PolyMaxEdgeLen / Settings.CellSize);
-        var cset = RcContours.BuildContours(Telemetry, chf, Settings.PolyMaxSimplificationError, polyMaxEdgeLenVoxels, RcBuildContoursFlags.RC_CONTOUR_TESS_WALL_EDGES);
+        var cset = RcContours.BuildContours(Telemetry, chf, Settings.PolyMaxSimplificationError, polyMaxEdgeLenVoxels, RcBuildContoursFlags.RC_CONTOUR_TESS_WALL_EDGES, preserveHeight: true);
 
         // 7. triangulate contours to build a mesh of convex polygons with adjacency information
-        var pmesh = RcMeshs.BuildPolyMesh(Telemetry, cset, Settings.PolyMaxVerts);
+        var pmesh = RcMeshs.BuildPolyMesh(Telemetry, cset, Settings.PolyMaxVerts, keepBorderVertices: true);
         for (int i = 0; i < pmesh.npolys; ++i)
             pmesh.flags[i] = 1;
 
@@ -342,9 +344,9 @@ public class NavmeshBuilder
         customization.CustomizeSettings(navmeshConfig);
 
         var builderResult = new RcBuilderResult(x, z, shf, chf, cset, pmesh, dmesh, Telemetry);
-        var bl = new JumpLinkBuilder([builderResult]);
+        var bl = new DtJumpLinkBuilder([builderResult]);
 
-        void addConnections(List<JumpLink> links)
+        void addConnections(List<DtJumpLink> links)
         {
             foreach (var link in links)
             {
@@ -353,7 +355,7 @@ public class NavmeshBuilder
                 {
                     var p = link.startSamples[i].p;
                     var q = link.endSamples[i].p;
-                    if (i == 0 || RcVecUtils.Dist2D(prev, p) > Settings.AgentRadius)
+                    if (i == 0 || RcVec.Dist2D(prev, p) > Settings.AgentRadius)
                     {
                         navmeshConfig.AddOffMeshConnection(p.RecastToSystem(), q.RecastToSystem(), Settings.AgentRadius, false);
                         prev = p;
@@ -364,7 +366,7 @@ public class NavmeshBuilder
 
         if (Settings.GenerateEdgeClimbLinks)
         {
-            var cfg = new JumpLinkBuilderConfig(
+            var cfg = new DtJumpLinkBuilderConfig(
                 Settings.CellSize,
                 Settings.CellHeight,
                 Settings.AgentRadius,
@@ -377,12 +379,12 @@ public class NavmeshBuilder
                 -Settings.ClimbDownMinHeight,
                 0
             );
-            addConnections(bl.Build(cfg, JumpLinkType.EDGE_CLIMB_DOWN));
+            addConnections(bl.Build(cfg, DtJumpLinkType.EDGE_CLIMB_DOWN));
         }
 
         if (Settings.GenerateEdgeJumpLinks)
         {
-            var cfg = new JumpLinkBuilderConfig(
+            var cfg = new DtJumpLinkBuilderConfig(
                 Settings.CellSize,
                 Settings.CellHeight,
                 Settings.AgentRadius,
@@ -395,7 +397,7 @@ public class NavmeshBuilder
                 -Settings.EdgeJumpMinDrop,
                 Settings.EdgeJumpHeight
             );
-            addConnections(bl.Build(cfg, JumpLinkType.EDGE_JUMP));
+            addConnections(bl.Build(cfg, DtJumpLinkType.EDGE_JUMP));
         }
 
         cancel.ThrowIfCancellationRequested();

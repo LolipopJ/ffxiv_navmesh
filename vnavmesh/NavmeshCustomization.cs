@@ -41,19 +41,9 @@ public class NavmeshCustomization
 		var refstart = InsertPointPoly(mesh, startPos, areaId);
 		var refend = InsertPointPoly(mesh, endPos, areaId | Navmesh.AreaId.Endpoint);
 
-		nmesh.Links.Add((mesh.GetPolyCenter(refstart).RecastToSystem(), mesh.GetPolyCenter(refend).RecastToSystem()));
-
 		mesh.GetTileAndPolyByRefUnsafe(refstart, out var startTile, out var startPoly);
-
-		// start point -> end point link
-		var idx = mesh.AllocLink(startTile);
-		DtLink link = startTile.links[idx];
-		link.refs = refend;
-		link.edge = 0;
-		link.side = 0;
-		link.bmin = link.bmax = 0;
-		link.next = startTile.polyLinks[startPoly.index];
-		startTile.polyLinks[startPoly.index] = idx;
+		mesh.AddLink(startTile, startPoly, refend, 0, 0);
+		nmesh.Links.Add((mesh.GetPolyCenter(refstart).RecastToSystem(), mesh.GetPolyCenter(refend).RecastToSystem()));
 
 		return (refstart, refend);
 	}
@@ -69,6 +59,7 @@ public class NavmeshCustomization
 		mesh.GetTileAndPolyByRefUnsafe(startRef, out var startTile, out var startPoly);
 		var p = new DtPoly(startTile.data.header.polyCount, 1)
 		{
+			firstLink = DtDetour.DT_NULL_LINK,
 			vertCount = 1,
 			flags = 1
 		};
@@ -87,30 +78,11 @@ public class NavmeshCustomization
 		startTile.data.verts[^2] = startPolyPoint.Y;
 		startTile.data.verts[^1] = startPolyPoint.Z;
 
-		Array.Resize(ref startTile.polyLinks, startTile.polyLinks.Length + 1);
-		startTile.polyLinks[^1] = DtNavMesh.DT_NULL_LINK;
+		var salt = DtDetour.DecodePolyIdSalt(startRef);
+		var pointRef = DtDetour.EncodePolyId(salt, startTile.index, p.index);
 
-		var salt = DtNavMesh.DecodePolyIdSalt(startRef);
-		var pointRef = DtNavMesh.EncodePolyId(salt, startTile.index, p.index);
-
-		// link point to the polygon it lies inside
-		var idx = mesh.AllocLink(startTile);
-		var link = startTile.links[idx];
-		link.refs = startRef;
-		link.edge = 0;
-		link.side = 0xff;
-		link.bmin = link.bmax = 0;
-		startTile.polyLinks[p.index] = idx;
-
-		// link owning polygon to point
-		idx = mesh.AllocLink(startTile);
-		link = startTile.links[idx];
-		link.refs = pointRef;
-		link.edge = 0xff;
-		link.side = 0xff;
-		link.bmin = link.bmax = 0;
-		link.next = startTile.polyLinks[startPoly.index];
-		startTile.polyLinks[startPoly.index] = idx;
+		mesh.AddLink(startTile, p, startRef, 0, 0xff);
+		mesh.AddLink(startTile, startPoly, pointRef, 0xff, 0xff);
 
 		return pointRef;
 	}
@@ -214,7 +186,7 @@ public static class CreateParamsExtensions
 		config.offMeshConVerts[^1] = ptB.Z;
 
 		Extend(ref config.offMeshConDir, 1);
-		config.offMeshConDir[^1] = bidirectional ? DtNavMesh.DT_OFFMESH_CON_BIDIR : 0;
+		config.offMeshConDir[^1] = bidirectional ? DtDetour.DT_OFFMESH_CON_BIDIR : 0;
 
 		Extend(ref config.offMeshConFlags, 1);
 		config.offMeshConFlags[^1] = 1;
@@ -225,7 +197,7 @@ public static class CreateParamsExtensions
 		config.offMeshConRad[^1] = radius;
 
 		Extend(ref config.offMeshConAreas, 1);
-		config.offMeshConAreas[^1] = RcConstants.RC_WALKABLE_AREA;
+		config.offMeshConAreas[^1] = RcRecast.RC_WALKABLE_AREA;
 
 		Extend(ref config.offMeshConUserID, 1);
 		config.offMeshConUserID[^1] = userID;

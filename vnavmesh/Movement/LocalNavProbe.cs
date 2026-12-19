@@ -75,22 +75,7 @@ public sealed class LocalNavProbe
 		if (MathF.Abs(snappedFrom.Y - from.Y) > 2.0f)
 			return false;
 
-		DtRaycastHit hit = new() { path = [] };
-		var status = _meshQuery.Raycast(startRef, snappedFromRc, to.SystemToRecast(), _reachableFilter, 0, ref hit, 0);
-		if (!status.Succeeded() || hit.t < 1.0f)
-			return false;
-
-		// Detour Raycast is 2D XZ and ignores to.Y; verify the terminal polygon matches target elevation.
-		if (hit.path.Count > 0)
-		{
-			var lastRef = hit.path[^1];
-			if (_meshQuery.ClosestPointOnPoly(lastRef, to.SystemToRecast(), out var endOnPolyRc, out _).Failed())
-				return false;
-			var endOnPoly = endOnPolyRc.RecastToSystem();
-			return MathF.Abs(endOnPoly.Y - to.Y) <= 1.5f && NavmeshQuery.DistanceXZ(endOnPoly, to) <= 1.0f;
-		}
-
-		return MathF.Abs(snappedFrom.Y - to.Y) <= 1.5f;
+		return NavmeshQuery.RaycastReachesTarget(_meshQuery, startRef, snappedFromRc, to, _reachableFilter);
 	}
 
 	public bool HasClearVolumeLos(Vector3 from, Vector3 to)
